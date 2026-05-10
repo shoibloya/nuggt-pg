@@ -1,0 +1,1 @@
+{"result": {"failure_mode": "partial", "score": 0.7, "reason": "Passage supports behavior-change as utility test but doesn't call it 'primary criterion' or restrict to 'philosophical observations.'"}, "cached_at": 1778128550.009123, "cache_hits": 2, "last_hit_at": 1778128844.357305}

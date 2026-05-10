@@ -1,0 +1,1 @@
+{"result": {"failure_mode": "entailed", "score": 1.0, "reason": "Passage states only blacklisted sites are crawled and blacklisting requires human inspection, matching the claim"}, "cached_at": 1778126554.445133, "cache_hits": 17, "last_hit_at": 1778128188.406743}

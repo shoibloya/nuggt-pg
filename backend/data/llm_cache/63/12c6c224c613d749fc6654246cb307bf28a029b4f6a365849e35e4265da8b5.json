@@ -1,0 +1,1 @@
+{"result": {"failure_mode": "entailed", "score": 1.0, "reason": "Passage says deal is good if company worth >1/(1\u2011n); claim restates that the expected value multiplier must exceed 1/(1\u2011n)."}, "cached_at": 1778126393.0182242, "cache_hits": 0}

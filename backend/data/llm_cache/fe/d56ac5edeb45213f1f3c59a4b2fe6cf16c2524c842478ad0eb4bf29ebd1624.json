@@ -1,0 +1,1 @@
+{"result": {"failure_mode": "partial", "score": 0.7, "reason": "Passage states succinctness \u2248 power, but claim adds programming-language-specific condition not present in passage"}, "cached_at": 1778126574.3032022, "cache_hits": 0}

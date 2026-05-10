@@ -1,0 +1,1 @@
+{"result": {"failure_mode": "partial", "score": 0.7, "reason": "Passage supports 'harder to change direction' but doesn't use 'pivot' or 'inertia'; 'slows' adds nuance not explicitly stated."}, "cached_at": 1778128520.5472991, "cache_hits": 2, "last_hit_at": 1778128844.344383}

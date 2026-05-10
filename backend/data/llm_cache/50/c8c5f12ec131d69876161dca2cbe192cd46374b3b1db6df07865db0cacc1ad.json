@@ -1,0 +1,1 @@
+{"result": {"failure_mode": "entailed", "score": 1.0, "reason": "Passage states if no exact match, use less specific versions and pick the one farthest from .5, matching the claim."}, "cached_at": 1778126391.2279198, "cache_hits": 0}

@@ -1,0 +1,1 @@
+{"result": {"failure_mode": "entailed", "score": 1.0, "reason": "Passage explicitly states auto-retrieval combined with blacklists, sites blacklisted only after human inspection \u2014 directly supports the claim."}, "cached_at": 1778128495.123858, "cache_hits": 2, "last_hit_at": 1778128844.330815}

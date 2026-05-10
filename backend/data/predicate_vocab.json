@@ -1,0 +1,486 @@
+{
+  "version": 0,
+  "notes": "Predicates capture either situation-state or recommended-action. Add new predicates via the critic when extraction repeatedly hits principles outside the current vocab. Deprecate predicates by setting `deprecated: true` \u2014 never rename or retype.",
+  "predicates": {
+    "Stage": {
+      "type": "enum",
+      "values": [
+        "idea",
+        "prototype",
+        "launched",
+        "growing",
+        "scaling",
+        "mature"
+      ],
+      "domain": "startup"
+    },
+    "HasRevenue": {
+      "type": "bool",
+      "domain": "startup"
+    },
+    "MonthlyRevenue": {
+      "type": "number",
+      "unit": "USD",
+      "domain": "startup"
+    },
+    "MonthlyGrowth": {
+      "type": "number",
+      "unit": "fraction_per_month",
+      "domain": "startup"
+    },
+    "MonthlyBurn": {
+      "type": "number",
+      "unit": "USD",
+      "domain": "startup"
+    },
+    "RunwayMonths": {
+      "type": "number",
+      "unit": "months",
+      "domain": "startup"
+    },
+    "EmployeeCount": {
+      "type": "number",
+      "unit": "people",
+      "domain": "startup"
+    },
+    "HasInvestorDemand": {
+      "type": "bool",
+      "domain": "startup"
+    },
+    "IsRaising": {
+      "type": "bool",
+      "domain": "startup"
+    },
+    "CanRaise": {
+      "type": "bool",
+      "domain": "startup"
+    },
+    "DefaultAlive": {
+      "type": "bool",
+      "derived": true,
+      "domain": "startup"
+    },
+    "FatalPinch": {
+      "type": "bool",
+      "derived": true,
+      "domain": "startup"
+    },
+    "HasCofounder": {
+      "type": "bool",
+      "domain": "startup"
+    },
+    "FounderMarketFit": {
+      "type": "bool",
+      "domain": "startup"
+    },
+    "ProductMarketFit": {
+      "type": "bool",
+      "domain": "startup"
+    },
+    "MarketGrowing": {
+      "type": "bool",
+      "domain": "startup"
+    },
+    "DoingThingsThatDontScale": {
+      "type": "bool",
+      "domain": "startup"
+    },
+    "ShouldRaise": {
+      "type": "bool",
+      "derived": true,
+      "kind": "recommendation"
+    },
+    "ShouldHire": {
+      "type": "bool",
+      "derived": true,
+      "kind": "recommendation"
+    },
+    "ShouldCutBurn": {
+      "type": "bool",
+      "derived": true,
+      "kind": "recommendation"
+    },
+    "ShouldFocusOnGrowth": {
+      "type": "bool",
+      "derived": true,
+      "kind": "recommendation"
+    },
+    "ShouldDoThingsThatDontScale": {
+      "type": "bool",
+      "derived": true,
+      "kind": "recommendation"
+    },
+    "ShouldQuit": {
+      "type": "bool",
+      "derived": true,
+      "kind": "recommendation"
+    },
+    "IsHard": {
+      "type": "bool",
+      "domain": "general",
+      "doc": "Activity is genuinely difficult."
+    },
+    "IsRare": {
+      "type": "bool",
+      "domain": "general"
+    },
+    "IsCounterintuitive": {
+      "type": "bool",
+      "domain": "general"
+    },
+    "Compounds": {
+      "type": "bool",
+      "domain": "general",
+      "doc": "Effort/value grows nonlinearly over time."
+    },
+    "ScalesWith": {
+      "type": "relation",
+      "args": [
+        "thing",
+        "factor"
+      ],
+      "domain": "general"
+    },
+    "BadProxy": {
+      "type": "relation",
+      "args": [
+        "measure",
+        "real_thing"
+      ],
+      "domain": "general"
+    },
+    "GoodProxy": {
+      "type": "relation",
+      "args": [
+        "measure",
+        "real_thing"
+      ],
+      "domain": "general"
+    },
+    "Encourages": {
+      "type": "relation",
+      "args": [
+        "env",
+        "behavior"
+      ],
+      "domain": "environment"
+    },
+    "Discourages": {
+      "type": "relation",
+      "args": [
+        "env",
+        "behavior"
+      ],
+      "domain": "environment"
+    },
+    "AttractsType": {
+      "type": "relation",
+      "args": [
+        "place_or_org",
+        "person_type"
+      ],
+      "domain": "environment"
+    },
+    "ConcentrationOf": {
+      "type": "relation",
+      "args": [
+        "place",
+        "type"
+      ],
+      "domain": "environment"
+    },
+    "ClearWriting": {
+      "type": "bool",
+      "domain": "writing"
+    },
+    "ClearThinking": {
+      "type": "bool",
+      "domain": "writing"
+    },
+    "RevealsConfusion": {
+      "type": "relation",
+      "args": [
+        "activity",
+        "agent"
+      ],
+      "domain": "writing"
+    },
+    "GoodTaste": {
+      "type": "bool",
+      "domain": "writing"
+    },
+    "MakeSomethingPeopleWant": {
+      "type": "bool",
+      "domain": "wealth"
+    },
+    "CreatesValue": {
+      "type": "bool",
+      "domain": "wealth",
+      "doc": "Pie-grows; not zero-sum."
+    },
+    "CapturesValue": {
+      "type": "bool",
+      "domain": "wealth",
+      "doc": "Distinct from creation; PG often warns these come apart."
+    },
+    "Optional": {
+      "type": "bool",
+      "domain": "general",
+      "doc": "Usable as 'this is not required'."
+    },
+    "ExpressivePower": {
+      "type": "number",
+      "unit": "ordinal",
+      "domain": "programming"
+    },
+    "PaintersHack": {
+      "type": "bool",
+      "domain": "programming",
+      "doc": "Hacker-as-maker, vs. computer-scientist-as-mathematician."
+    },
+    "ReasonableTerms": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Investor offers are on terms that are fair and not overly restrictive."
+    },
+    "FundingRoundDuration": {
+      "type": "number",
+      "unit": "weeks",
+      "domain": "startup",
+      "doc": "Typical length of a funding round from start to close."
+    },
+    "InvestorAvailable": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "An investor is willing and able to fund the startup at the current time."
+    },
+    "UserEngagement": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Startup shows measurable engagement (active users, session frequency, etc.)."
+    },
+    "RetentionRate": {
+      "type": "number",
+      "unit": "percentage",
+      "domain": "startup",
+      "doc": "Proportion of users retained over a given period."
+    },
+    "VCExpectation": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "VC expects the startup to meet specific milestones or metrics."
+    },
+    "MarketLiquidity": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Indicates that the market has sufficient liquidity for a startup to raise capital without excessive dilution."
+    },
+    "FundraisingTiming": {
+      "type": "number",
+      "unit": "weeks",
+      "domain": "startup",
+      "doc": "Typical time window between the start of a fundraising round and its close."
+    },
+    "LanguageFit": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "The chosen programming language aligns with the startup's scaling needs and developer productivity."
+    },
+    "AcquisitionEfficiency": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "The startup gains efficiency by acquiring an existing team/product rather than building from scratch."
+    },
+    "TalentHiring": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Conditions under which hiring additional talent is advisable."
+    },
+    "ProjectInterest": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "The project is perceived as interesting or engaging by its target audience."
+    },
+    "InvestorSelection": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Criteria for choosing which investors to approach or accept."
+    },
+    "FounderFocus": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Indicates that a founder is concentrating on a specific market or product direction early in the startup lifecycle."
+    },
+    "EarlyStageDecision": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Captures a decision made before product\u2011market fit, such as choosing a funding strategy or hiring approach."
+    },
+    "NonTechnicalBoss": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Indicates that the founder's direct manager lacks technical expertise, affecting decision\u2011making."
+    },
+    "NerdTraitAdvantage": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Captures situations where deep technical or analytical traits give a competitive edge."
+    },
+    "UnscalableWork": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Marks activities that cannot be scaled profitably (e.g., bespoke consulting, handcrafted art)."
+    },
+    "FounderQuality": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Indicates that the founder possesses the skill, vision, and execution ability to build a high\u2011impact company."
+    },
+    "PotentialBigHit": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Marks a startup as having realistic chances of becoming a major success."
+    },
+    "ReleaseMinimal": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "The startup has launched a minimal viable product rather than a full feature set."
+    },
+    "GrowthRate": {
+      "type": "number",
+      "unit": "fraction_per_month",
+      "domain": "startup",
+      "doc": "Measured month\u2011over\u2011month growth of key metrics (users, revenue, etc.)."
+    },
+    "ObjectOrientedProgramming": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "The startup uses an object\u2011oriented programming language or paradigm."
+    },
+    "ClosureSimulation": {
+      "type": "bool",
+      "domain": "general",
+      "doc": "Indicates that the passage describes a mental or computational closure simulation used to reason about a problem."
+    },
+    "TechnicalAdvantage": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Marks a situation where a technology or design choice provides a clear performance or scalability benefit."
+    },
+    "LanguageAdoption": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "A programming language is being adopted by a community, indicating growing ecosystem support."
+    },
+    "HiringPlatform": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "A platform that facilitates hiring of technical leadership such as a CTO."
+    },
+    "TabletMarketCompetition": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Indicates competition dynamics in the tablet market affecting product strategy."
+    },
+    "FundingFallThrough": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Indicates that an investor or funding round failed to materialize."
+    },
+    "VividStyle": {
+      "type": "bool",
+      "domain": "writing",
+      "doc": "Indicates that the passage praises or employs vivid, metaphor\u2011rich language."
+    },
+    "MetaphorRich": {
+      "type": "bool",
+      "domain": "writing",
+      "doc": "Marks a passage that uses metaphorical expressions to convey ideas."
+    },
+    "EngineeringEnvironment": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Describes the engineering culture, tooling, or processes of a startup."
+    },
+    "QuestionAuthorMotive": {
+      "type": "bool",
+      "domain": "writing",
+      "doc": "Encourages probing why the author wrote the passage; used for the heuristic of questioning author intent."
+    },
+    "FounderLiquidityLow": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Indicates that a founder has low liquid assets, typical for sales/marketing backgrounds."
+    },
+    "FounderBackground": {
+      "type": "enum",
+      "values": [
+        "sales",
+        "marketing",
+        "technical",
+        "other"
+      ],
+      "domain": "startup",
+      "doc": "Specifies the professional background of a founder."
+    },
+    "MultipleLocalMaxima": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Indicates that a situation has several distinct promising strategies, each with its own trade\u2011offs."
+    },
+    "FundingFallback": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Represents the default assumption that funding may not materialize, triggering alternative actions."
+    },
+    "launch_impact_low": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Indicates that a product launch had less impact on growth than founders expected \u2014 growth remained gradual regardless of launch quality."
+    },
+    "ramen_profitable": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Helper predicate: startup's monthly revenue covers basic living expenses (ramen profitability threshold), replacing arithmetic comparison in ASP rules."
+    },
+    "funding_secured": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Helper predicate: funding round has been formally committed by investor, used in defeasible rules about funding assumptions."
+    },
+    "investor_confirmed": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Helper predicate: investor has given a firm commitment (term sheet signed), used in defeasible rules about assuming investors fall through."
+    },
+    "convertible_note": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Indicates that the startup is using a convertible note or SAFE instrument for seed financing, rather than a priced equity round."
+    },
+    "seed_round": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Indicates the startup is at the seed funding stage, typically pre-Series A."
+    },
+    "early_stage": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Helper predicate: startup is pre-product-market-fit, used in ASP rules as a lowercase alias for Stage=idea/prototype/launched."
+    },
+    "vc_portfolio": {
+      "type": "bool",
+      "domain": "startup",
+      "doc": "Helper predicate: entity is a VC portfolio, used in ASP rules about concentrated returns."
+    }
+  },
+  "actions": [
+    "ShouldRaise",
+    "ShouldHire",
+    "ShouldCutBurn",
+    "ShouldFocusOnGrowth",
+    "ShouldDoThingsThatDontScale",
+    "ShouldQuit"
+  ],
+  "deprecated": []
+}

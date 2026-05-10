@@ -1,0 +1,1 @@
+{"result": {"failure_mode": "partial", "score": 0.7, "reason": "Passage states give up n% if remaining (100\u2011n)% is worth more than whole before; claim adds explicit multiplier >1/(1\u2011n) not in passage"}, "cached_at": 1778126392.433849, "cache_hits": 0}

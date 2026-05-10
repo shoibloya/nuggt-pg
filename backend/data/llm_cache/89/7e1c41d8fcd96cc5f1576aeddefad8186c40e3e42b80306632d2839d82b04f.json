@@ -1,0 +1,1 @@
+{"result": {"failure_mode": "partial", "score": 0.7, "reason": "Passage states Lisp programs are trees of expressions each returning a value, but does not mention enabling arbitrary composition of code."}, "cached_at": 1778126392.6706262, "cache_hits": 0}

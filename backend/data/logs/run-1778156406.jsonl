@@ -1,0 +1,1 @@
+{"ts": 1778156406.923042, "seq": 1, "level": "info", "phase": "shutdown", "iteration": -1, "message": "closing Kuzu (flushing WAL to disk)", "data": {}}

@@ -1,0 +1,1 @@
+{"result": {"failure_mode": "partial", "score": 0.7, "reason": "Passage treats false positives as bugs and separates them from filtering rate, but does not claim they\u2019re more damaging nor mention a trade\u2011off knob."}, "cached_at": 1778126398.945169, "cache_hits": 2, "last_hit_at": 1778128167.519021}

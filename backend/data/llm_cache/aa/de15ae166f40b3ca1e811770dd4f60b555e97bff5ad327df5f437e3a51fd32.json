@@ -1,0 +1,1 @@
+{"result": {"failure_mode": "partial", "score": 0.7, "reason": "Passage states sorting by bid\u00d7transactions instead of bid alone or textual relevance, but does not explicitly claim it\u2019s a better relevance proxy."}, "cached_at": 1778126602.3651772, "cache_hits": 15, "last_hit_at": 1778128188.4150069}

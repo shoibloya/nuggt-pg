@@ -1,0 +1,1 @@
+{"result": {"failure_mode": "partial", "score": 0.7, "reason": "Passage lists stored in variables and passed as arguments, but does not state functions can be returned from other functions"}, "cached_at": 1778126393.618747, "cache_hits": 0}

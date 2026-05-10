@@ -1,0 +1,1 @@
+{"result": {"failure_mode": "partial", "score": 0.7, "reason": "Passage mentions incremental, frequent releases vs occasional large ones, but does not state that this reduces bugs or enables testing exact changes."}, "cached_at": 1778126562.630181, "cache_hits": 0}

@@ -1,0 +1,1 @@
+{"result": {"same_principle": 0.1, "pg_voice": 0.3, "concrete_to_situation": 0.5, "actionable": 0.8, "reason": "Consultant advises shipping early and iterating, while PG warns that tiny UI tweaks must be perfectly placed; the underlying heuristic differs, so principle alignment is low."}, "cached_at": 1778126334.825563, "cache_hits": 0}

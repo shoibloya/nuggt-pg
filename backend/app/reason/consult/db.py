@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS consult_chats (
   status TEXT NOT NULL DEFAULT 'active',           -- 'active' | 'closed'
   base_snapshot_id TEXT,                           -- pin to a snapshot if user picks one
   reply_model TEXT NOT NULL DEFAULT 'sonnet',
+  reasoner_mode TEXT NOT NULL DEFAULT 'default',   -- 'default' | 'strict' | 'apply' (defeasible-engine reasoner)
   created_at REAL NOT NULL,
   last_activity_at REAL NOT NULL,
   meta TEXT                                        -- json blob (e.g. essay focus filters)
@@ -94,6 +95,16 @@ CREATE INDEX IF NOT EXISTS idx_consult_events_chat ON consult_events(chat_id, id
 def init_db() -> None:
     with base_db.conn() as c:
         c.executescript(SCHEMA)
+        # Backfill migration: add reasoner_mode column to existing chats tables.
+        # Idempotent — sqlite ALTER TABLE ADD COLUMN is safe via try/except for
+        # the "duplicate column" error path.
+        try:
+            c.execute(
+                "ALTER TABLE consult_chats ADD COLUMN reasoner_mode TEXT "
+                "NOT NULL DEFAULT 'default'"
+            )
+        except sqlite3.OperationalError:
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -117,16 +128,20 @@ def new_theorem_id() -> str:
 # ---------------------------------------------------------------------------
 
 def create_chat(*, title: str | None, base_snapshot_id: str | None = None,
-                reply_model: str = "sonnet", meta: dict | None = None) -> dict:
+                reply_model: str = "sonnet",
+                reasoner_mode: str = "default",
+                meta: dict | None = None) -> dict:
     cid = new_chat_id()
     ts = time.time()
+    if reasoner_mode not in ("default", "strict", "apply"):
+        reasoner_mode = "default"
     with base_db.conn() as c:
         c.execute(
             """INSERT INTO consult_chats(id, title, status, base_snapshot_id,
-                 reply_model, created_at, last_activity_at, meta)
-               VALUES (?, ?, 'active', ?, ?, ?, ?, ?)""",
-            (cid, title, base_snapshot_id, reply_model, ts, ts,
-             json.dumps(meta) if meta else None),
+                 reply_model, reasoner_mode, created_at, last_activity_at, meta)
+               VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?)""",
+            (cid, title, base_snapshot_id, reply_model, reasoner_mode,
+             ts, ts, json.dumps(meta) if meta else None),
         )
     return get_chat(cid)
 

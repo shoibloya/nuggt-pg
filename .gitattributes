@@ -1,3 +1,7 @@
+# Knowledge graph data files (expensive to regenerate — store in LFS)
 backend/data/passages.sqlite filter=lfs diff=lfs merge=lfs -text
 backend/data/kg.kuzu filter=lfs diff=lfs merge=lfs -text
 backend/data/snapshots/** filter=lfs diff=lfs merge=lfs -text
+backend/data/reason/** filter=lfs diff=lfs merge=lfs -text
+backend/data/embed_cache/** filter=lfs diff=lfs merge=lfs -text
+backend/data/llm_cache/** filter=lfs diff=lfs merge=lfs -text

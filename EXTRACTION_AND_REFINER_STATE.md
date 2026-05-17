@@ -579,3 +579,173 @@ sheet in REFINER_SYS guides reclassification.
 6. Update this file when shipping each item — tick off the backlog,
    add new bug fixes to "Bug history", update the graph snapshot if a
    new essay is extracted.
+
+---
+
+## Concept layer (added 2026-05-11)
+
+The axiom layer above is the SOURCE OF TRUTH. The concept layer is an
+internal routing scaffold built on top of it to make consultation
+retrieval coherent at corpus scale (>5 essays). It groups axioms that
+fire in the same family of situations into ~80-130 named patterns.
+
+### Architecture
+
+```
+backend/app/reason/concepts/
+  __init__.py        module entry
+  db.py              concepts / memberships / concept_edges /
+                     concept_versions / concept_sessions /
+                     concept_actions / concept_events tables
+  clustering.py      deterministic candidate-cluster generation
+                     (embeddings + axiom-edge weights + predicate
+                     bonus). NO LLM here. Stable: same axioms +
+                     same edges → same clusters (so bootstrap and
+                     incremental modes process candidates the same
+                     way, just over different axiom subsets).
+  prompts.py         the SINGLE curator prompt used by every mode —
+                     bootstrap, incremental, rebalance. Mode only
+                     changes WHAT the curator looks at, never HOW it
+                     decides. This is the load-bearing anti-drift
+                     guarantee.
+  curator.py         the curator loop (3 modes, 1 driver). Per-turn:
+                     stream Sonnet → parse JSON action → enqueue →
+                     auto-apply or wait for manual approval. Includes
+                     the apply layer for all 12 action types.
+  planner.py         consultation Stage 1: separate Sonnet call that
+                     classifies query type and picks 1-8 concepts to
+                     drill into + 0-3 bridge concepts. Concept-only;
+                     no axioms in the planner prompt.
+  retriever.py       consultation Stage 2: pulls axioms from the
+                     planner's selected concepts, with within-concept
+                     per-essay cap, importance boost, and
+                     defeasibility-aware expansion. Falls back to
+                     legacy MMR retriever if catalogue is empty or
+                     planner returns no fit.
+  routes.py          /api/reason/concepts/{stats, preview, sessions,
+                     actions, edge-types, ...} + SSE
+                     stream/sessions/{id}/stream
+
+web/app/concepts/page.tsx    minimal UI: mode picker, action queue
+                              with approve/reject, concept catalogue
+                              with detail modal.
+```
+
+### The four grounding constraints (binding)
+
+The concept layer changes WHICH axioms reach the reasoner. The
+reasoner itself is unchanged. Specifically:
+
+1. **Concepts are never citable.** Every claim in the answer cites an
+   axiom (with verbatim substring) or a derived theorem. The reasoner
+   prompt has no concept block.
+2. **Theorem derivation is unchanged.** R1-R10, `>> THEOREM` markers,
+   strength composition — all intact. Theorems are derived from
+   axioms, not concepts.
+3. **Two-prompt separation.** Stage 1 (planner) sees concepts, picks
+   them. Stage 2 (reasoner) sees axioms+edges+theorems+history,
+   identical to pre-concept-layer. The reasoner doesn't know
+   concepts exist.
+4. **Citations validated against axioms only.** The existing
+   `_validate_citation` machinery in `consult/loop.py` is unchanged.
+   No concept-citation path.
+
+These constraints are encoded in `consult/loop.py`'s `run_turn`. If
+you ever add a concept block to the reasoner prompt, you have broken
+the contract — go re-read the user's plan, or this doc.
+
+### Curator principles (single rulebook in `prompts.py:CURATOR_SYS`)
+
+Same in every mode (bootstrap / incremental / rebalance):
+
+1. **Granularity rule.** A concept must pass BOTH:
+   (a) it can be stated as a complete pattern sentence (subject + verb
+       + qualifier expressing a regularity, ≤ 25 words);
+   (b) all member axioms would be useful retrievals for the same
+       family of queries.
+2. **Essay-blind.** Provenance is citation, not authority.
+3. **Multi-membership cap.** Default 3 per axiom; >3 requires
+   per-pattern justification.
+4. **Confidence ladder.** ≥0.85 = always-eligible representative,
+   0.60-0.85 = eligible only when concept in top-3 selected,
+   <0.60 = invalid.
+5. **Concept edges are situational** (`enables`, `constrains`,
+   `precondition_for`, `analogous_to`, `tradeoff_against`,
+   `same_situation`). NEVER overlap with axiom-edge types
+   (refines/supports/implies/overrides/equivalent/contradicts).
+6. **Concept-edge evidence gate.** ≥ 2 supporting axiom-edge
+   instances required, validated at apply-time.
+7. **Importance** ∈ {pivotal, strong, useful, peripheral}. Default
+   useful; pivotal/strong should be ~5-10% / 20-30% of catalogue.
+8. **Concepts are never citable.** Pattern sentences are tools, not
+   prose for users.
+
+### Consultation pipeline after the cutover
+
+```
+user query
+  → Planner LLM (sees concepts only)
+      query_type ∈ {factual, essay, comparison, application, synthesis}
+      selected_concept_ids (1-8, by query type)
+      bridge_concept_ids   (0-3)
+  → Concept-aware retriever (no LLM)
+      pull representative axioms per selected concept
+      within-concept per-essay cap (50%)
+      importance boost (in-degree on refines/implies)
+      defeasibility-aware expansion (force-include
+        overrides/contradicts partners)
+      safety floor: if < 8 axioms, top up by raw cosine
+  → Reasoner LLM (UNCHANGED — sees axioms + edges + theorems + history)
+  → Validator (UNCHANGED — verbatim citation check, ground-floor downgrade)
+```
+
+If the catalogue is empty, the retriever falls back to the legacy
+MMR retriever. The system therefore works during bootstrap (before
+any concepts exist).
+
+### Snapshots and the concept layer
+
+The concept layer is **not yet captured in axiom-graph snapshots**.
+A consult chat pinned to a snapshot uses the SNAPSHOT'S axioms+edges
+plus the LIVE concept catalogue. Memberships referencing axioms
+absent from the snapshot are silently dropped at retrieval time.
+This is acceptable for now; if it becomes a problem, extend
+`db.take_snapshot` / `restore_snapshot` to capture the concept
+tables too.
+
+### Operating the curator
+
+* `/concepts` — pick mode (bootstrap / incremental / rebalance),
+  pick approval mode (manual / auto), click Start.
+* For incremental, pick an essay. The curator sees only that essay's
+  unassigned axioms (with edge-anchored neighbours pulled in for
+  context) and either extends an existing concept or creates a new
+  one. Same decision rules as bootstrap.
+* For rebalance, no scope needed. The curator walks the existing
+  catalogue looking for merges/splits/relabels.
+* Manual mode: the action queue panel shows each proposal with
+  approve/reject. Auto mode: actions apply on receipt.
+* The catalogue right panel shows the live state ranked by
+  importance.
+
+### What this fixes (the structural-bias problem)
+
+Previous setup: extraction + refinement processed essays as units,
+then consultation pulled axioms by flat top-K cosine + MMR.
+Symptoms:
+
+  * a dense new essay would push axioms from older essays out of
+    every retrieval, causing consultation behaviour to shift in
+    ways unrelated to graph quality (the AI-avatar query the user
+    flagged);
+  * predicate vocabulary fragmented because each essay extracted in
+    isolation didn't know what to merge with;
+  * answers drifted toward whichever essay was densest on the topic.
+
+The concept layer addresses all three: routing is now by SITUATION,
+not by raw cosine. A concept gets the same retrieval slot whether
+it has 3 axioms across 5 essays or 30 axioms in one — the planner
+picks concepts based on pattern fit. Within a concept, the
+per-essay cap prevents one source from dominating. Importance
+weighting moves pivotal axioms ahead of peripheral ones regardless
+of source.

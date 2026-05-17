@@ -33,7 +33,7 @@ import asyncio
 import json
 import time
 import traceback
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any
 
 import anthropic
@@ -41,9 +41,12 @@ import anthropic
 from ...config import ANTHROPIC_MODEL, MAX_OUTPUT_TOKENS
 from ... import embeddings as emb
 from .. import db as base_db
+from ..concepts import retriever as concept_retriever
 from ..inference_rules import STRENGTH_ORDER
 from . import db as cdb
 from . import prompts
+from . import strict_gate as strict_gate_mod
+from .apply_reasoner import runner as apply_runner
 from .parser import (
     MarkerStreamParser,
     collect_backtracks,
@@ -58,6 +61,28 @@ from .parser import (
 TOP_K_AXIOMS = 30
 TOP_K_THEOREM_LOOKBACK = 50  # cap on how many prior theorems we send
 MAX_REASONING_TOKENS = min(8000, MAX_OUTPUT_TOKENS)
+
+# Two-stage retrieval tunables. These are domain-agnostic — they describe
+# the *shape* of the retrieval (how many seeds, how far to walk, how much
+# the MMR step prioritises novelty over raw relevance, how much any one
+# source essay can monopolise the final selection), not anything about
+# the corpus content. Defaults are principled, not query-tuned:
+#   * RETRIEVE_K_SEED ≈ a third of the final budget — enough to seed
+#     multiple topical clusters, small enough that the walk is meaningful.
+#   * RETRIEVE_WALK_DEPTH = 2 — captures direct neighbours (refines/
+#     overrides/etc.) and one extra hop for cross-essay synthesis edges.
+#   * RETRIEVE_MMR_LAMBDA = 0.7 — relevance still dominates; the 0.3
+#     novelty term breaks ties so we don't fill all 30 slots with
+#     near-duplicate axioms from one over-represented predicate.
+#   * RETRIEVE_MAX_PER_ESSAY_FRACTION = 0.5 — no single essay can occupy
+#     more than half of the final selection. Prevents a single dense
+#     topical cluster from monopolising the prompt when several essays
+#     have something to say. Soft: if too few candidates exist in other
+#     essays we relax the cap rather than under-fill the budget.
+RETRIEVE_K_SEED = 10
+RETRIEVE_WALK_DEPTH = 2
+RETRIEVE_MMR_LAMBDA = 0.7
+RETRIEVE_MAX_PER_ESSAY_FRACTION = 0.5
 
 
 # ---------------------------------------------------------------------------
@@ -151,6 +176,8 @@ def _axiom_embed_text(a: dict) -> str:
 
 
 def _rank_axioms(query_text: str, items: list[dict], top_k: int) -> list[tuple[dict, float]]:
+    """Pure-cosine ranker. Kept for callers that want a flat top-k by
+    similarity (e.g. Stage 1 of the two-stage retriever, smoke tests)."""
     if not items:
         return []
     query_text = (query_text or "").strip()
@@ -170,13 +197,199 @@ def _rank_axioms(query_text: str, items: list[dict], top_k: int) -> list[tuple[d
         return [(it, 0.0) for it in items[:top_k]]
 
 
-def _gather_context(chat_id: str, user_message: str) -> dict:
-    """Pull base-graph axioms, edges, and live theorems for the LLM.
+def _two_stage_retrieve(
+    query_text: str,
+    axioms: list[dict],
+    edges: list[dict],
+    *,
+    k_seed: int = RETRIEVE_K_SEED,
+    k_final: int = TOP_K_AXIOMS,
+    walk_depth: int = RETRIEVE_WALK_DEPTH,
+    mmr_lambda: float = RETRIEVE_MMR_LAMBDA,
+    max_per_essay_fraction: float = RETRIEVE_MAX_PER_ESSAY_FRACTION,
+) -> tuple[list[tuple[dict, float]], dict]:
+    """Graph-expanded MMR retrieval with seed and selection diversity.
 
-    If the chat is pinned to a snapshot (`chat.base_snapshot_id`), the
-    base graph is read from the snapshot's frozen rows instead of the
-    live tables — so the answer is reproducible and survives later
-    refinements. Theorems and history are always live (per-chat).
+    Stage 1 (essay-diverse seeds): take the top axiom from each essay
+        present in the corpus first (round-robin over essays sorted by
+        their best-axiom cosine), then fill the remaining seed budget by
+        overall cosine. Pure top-k_seed by cosine routinely picks all
+        seeds from one essay when that essay's topical cluster is dense
+        and well-aligned to the query, which collapses Stage 2's walk
+        into a single neighbourhood. Essay-diverse seeds guarantee the
+        BFS explores from multiple clusters.
+
+    Stage 2 (walk): build undirected adjacency from approved edges, then
+        BFS from the seed set up to `walk_depth` hops. The candidate pool
+        contains seeds plus everything graph-reachable within that radius,
+        regardless of how the neighbours score against the query directly.
+        If the pool is smaller than `k_final` (sparse subgraph), we top
+        it up from global cosine.
+
+    Stage 3 (capped MMR): greedy maximal-marginal-relevance selection
+        within the candidate pool, with a soft per-essay cap. At each
+        step we pick the axiom maximising
+            mmr_lambda * cos(query, c) - (1 - mmr_lambda) * max_s cos(c, s)
+        among candidates whose essay hasn't already filled its quota
+        (`ceil(k_final * max_per_essay_fraction)`). The cap is "soft":
+        if every uncapped essay is exhausted before we hit `k_final`,
+        we relax the cap and keep filling — better to over-represent
+        one essay than to ship a half-filled prompt. This prevents one
+        densely-clustered essay from monopolising the budget while
+        preserving topical relevance when only one essay legitimately
+        applies.
+
+    Returns:
+        (selected_with_scores, debug_info)
+        selected_with_scores: list of (axiom, query_cosine) sorted by pick
+            order (highest-MMR-score first).
+        debug_info: dict with seed ids, candidate pool size, cap stats.
+            Surfaced so the consult event stream / smoke tests can show
+            how the retrieval was assembled.
+    """
+    debug = {"seed_ids": [], "seed_essays": {}, "candidate_pool_size": 0,
+             "fallback_used": False, "graph_walk_added": 0,
+             "cap_relaxed": False, "max_per_essay": 0}
+    if not axioms:
+        return [], debug
+    query_text = (query_text or "").strip()
+    if not query_text:
+        return [(a, 0.0) for a in axioms[:k_final]], debug
+
+    try:
+        all_texts = [query_text] + [_axiom_embed_text(a) for a in axioms]
+        vecs = emb.embed_batch(all_texts)
+    except Exception:
+        return [(a, 0.0) for a in axioms[:k_final]], debug
+
+    q_vec = vecs[0]
+    ax_vecs = vecs[1:]
+    cos_to_query = [emb.cosine(q_vec, v) for v in ax_vecs]
+    id_to_index = {a["id"]: i for i, a in enumerate(axioms)}
+
+    # Stage 1: essay-diverse seeds.
+    # Group axioms by essay, sort each group by cosine, then round-robin
+    # one-per-essay (in order of each essay's best cosine), then fill the
+    # remainder by overall cosine.
+    seed_order = sorted(range(len(axioms)),
+                        key=lambda i: cos_to_query[i], reverse=True)
+    by_essay: dict[str, list[int]] = defaultdict(list)
+    for i in seed_order:  # already sorted descending by cosine
+        by_essay[axioms[i].get("essay_slug") or "_unknown"].append(i)
+
+    # Order essays by their best-axiom cosine (descending) so the most
+    # relevant essay still gets the first seed slot.
+    essays_ranked = sorted(
+        by_essay.keys(),
+        key=lambda e: cos_to_query[by_essay[e][0]],
+        reverse=True,
+    )
+
+    seed_indices: list[int] = []
+    seed_id_set: set[str] = set()
+    # First pass: top axiom per essay
+    for essay in essays_ranked:
+        if len(seed_indices) >= k_seed:
+            break
+        idx = by_essay[essay][0]
+        if axioms[idx]["id"] not in seed_id_set:
+            seed_indices.append(idx)
+            seed_id_set.add(axioms[idx]["id"])
+    # Second pass: fill remaining slots by overall cosine
+    for i in seed_order:
+        if len(seed_indices) >= k_seed:
+            break
+        if axioms[i]["id"] not in seed_id_set:
+            seed_indices.append(i)
+            seed_id_set.add(axioms[i]["id"])
+
+    seed_ids = seed_id_set
+    debug["seed_ids"] = list(seed_ids)
+    debug["seed_essays"] = {
+        e: sum(1 for i in seed_indices
+               if (axioms[i].get("essay_slug") or "_unknown") == e)
+        for e in essays_ranked
+    }
+
+    # Stage 2: graph walk. Build undirected adjacency from edges that
+    # touch axioms in the supplied set (so snapshot-pinned chats only
+    # walk the snapshot's edges).
+    axiom_id_set = set(id_to_index)
+    adj: dict[str, set[str]] = defaultdict(set)
+    for e in edges:
+        f = e.get("from_axiom_id")
+        t = e.get("to_axiom_id")
+        if f in axiom_id_set and t in axiom_id_set and f != t:
+            adj[f].add(t)
+            adj[t].add(f)
+
+    candidates: set[str] = set(seed_ids)
+    frontier: set[str] = set(seed_ids)
+    for _ in range(max(0, walk_depth)):
+        new_frontier: set[str] = set()
+        for nid in frontier:
+            for neighbour in adj.get(nid, ()):
+                if neighbour not in candidates:
+                    new_frontier.add(neighbour)
+        candidates |= new_frontier
+        frontier = new_frontier
+        if not frontier:
+            break
+    debug["graph_walk_added"] = len(candidates) - len(seed_ids)
+
+    # Top-up: if the walk didn't yield enough candidates (sparse subgraph
+    # or query that lives outside any well-connected neighbourhood), pull
+    # extra axioms by global cosine until we have at least k_final.
+    if len(candidates) < k_final:
+        debug["fallback_used"] = True
+        for i in seed_order:
+            candidates.add(axioms[i]["id"])
+            if len(candidates) >= k_final:
+                break
+
+    debug["candidate_pool_size"] = len(candidates)
+    candidate_indices = [id_to_index[cid] for cid in candidates
+                         if cid in id_to_index]
+
+    # Stage 3: capped MMR selection.
+    max_per_essay = max(1, int(round(k_final * max_per_essay_fraction)))
+    debug["max_per_essay"] = max_per_essay
+    selected: list[int] = []
+    remaining = set(candidate_indices)
+    essay_count: Counter[str] = Counter()
+
+    def _max_sim_to_selected(idx: int) -> float:
+        if not selected:
+            return 0.0
+        return max(emb.cosine(ax_vecs[idx], ax_vecs[s]) for s in selected)
+
+    def _mmr(i: int) -> float:
+        return (mmr_lambda * cos_to_query[i]
+                - (1.0 - mmr_lambda) * _max_sim_to_selected(i))
+
+    while len(selected) < k_final and remaining:
+        eligible = [
+            i for i in remaining
+            if essay_count[axioms[i].get("essay_slug") or "_unknown"]
+            < max_per_essay
+        ]
+        if not eligible:
+            # Cap relaxation: every essay is at the cap but we still
+            # need axioms — fill from whatever's left (preserves k_final).
+            debug["cap_relaxed"] = True
+            eligible = list(remaining)
+        best_idx = max(eligible, key=_mmr)
+        selected.append(best_idx)
+        remaining.remove(best_idx)
+        essay_count[axioms[best_idx].get("essay_slug") or "_unknown"] += 1
+
+    return [(axioms[i], cos_to_query[i]) for i in selected], debug
+
+
+def _gather_base_context(chat_id: str) -> dict:
+    """Sync DB load: chat row, base axioms+edges (snapshot-aware), live
+    theorems, and history. Retrieval is run separately in an async
+    step because the concept-aware path needs to await the planner LLM.
     """
     chat = cdb.get_chat(chat_id) or {}
     snap_id = chat.get("base_snapshot_id")
@@ -184,16 +397,10 @@ def _gather_context(chat_id: str, user_message: str) -> dict:
     if snap_id:
         snap = base_db.get_snapshot(snap_id)
         if snap is None:
-            # Snapshot was deleted out from under the chat; fall back to
-            # live graph rather than failing the turn. The UI surfaces
-            # the same fact via the chat header.
             all_axioms = [a for a in base_db.list_axioms(limit=5000)]
             all_edges = base_db.list_edges(limit=20000)
             graph_source = "live (snapshot missing)"
         else:
-            # Snapshots store ALL rows regardless of status (so audit
-            # history survives restore). For consult we only want
-            # approved rows — same filter the live API applies.
             all_axioms = [a for a in (snap.get("axioms") or [])
                           if a.get("status") == "approved"]
             all_edges = [e for e in (snap.get("edges") or [])
@@ -204,25 +411,45 @@ def _gather_context(chat_id: str, user_message: str) -> dict:
         all_edges = base_db.list_edges(limit=20000)
         graph_source = "live"
 
-    ranked = _rank_axioms(user_message, all_axioms, TOP_K_AXIOMS)
+    live_theorems = cdb.list_theorems(chat_id)[-TOP_K_THEOREM_LOOKBACK:]
+    history = cdb.list_messages(chat_id)
+    return {
+        "all_axioms": all_axioms,
+        "all_edges": all_edges,
+        "live_theorems": live_theorems,
+        "history": history,
+        "graph_source": graph_source,
+    }
+
+
+async def _retrieve(user_message: str, base: dict) -> tuple[list[dict], list[dict], dict, dict]:
+    """Run retrieval (concept-aware first; legacy MMR as fallback).
+
+    Returns (relevant_axioms, relevant_edges, ranking_scores,
+              retrieval_debug). The four-constraint contract is enforced
+    here: concepts only influence WHICH axioms come into the room. The
+    reasoner prompt downstream sees axioms+edges+theorems+history with
+    NO concept references whatsoever.
+    """
+    all_axioms = base["all_axioms"]
+    all_edges = base["all_edges"]
+
+    def _legacy() -> tuple[list[tuple[dict, float]], dict]:
+        return _two_stage_retrieve(user_message, all_axioms, all_edges)
+
+    ranked, retrieval_debug = await concept_retriever.concept_aware_retrieve(
+        user_message=user_message, history=base["history"],
+        axioms=all_axioms, edges=all_edges,
+        fallback=_legacy,
+    )
     relevant_axioms = [a for a, _ in ranked]
     axiom_ids = {a["id"] for a in relevant_axioms}
     relevant_edges = [
         e for e in all_edges
         if e["from_axiom_id"] in axiom_ids or e["to_axiom_id"] in axiom_ids
     ]
-
-    live_theorems = cdb.list_theorems(chat_id)[-TOP_K_THEOREM_LOOKBACK:]
-
-    history = cdb.list_messages(chat_id)
-    return {
-        "relevant_axioms": relevant_axioms,
-        "relevant_edges": relevant_edges,
-        "live_theorems": live_theorems,
-        "history": history,
-        "ranking_scores": {a["id"]: float(s) for a, s in ranked},
-        "graph_source": graph_source,
-    }
+    ranking_scores = {a["id"]: float(s) for a, s in ranked}
+    return relevant_axioms, relevant_edges, ranking_scores, retrieval_debug
 
 
 # ---------------------------------------------------------------------------
@@ -328,26 +555,57 @@ async def run_turn(chat_id: str, user_message_id: str, user_text: str) -> dict:
         "user_text": user_text,
     })
 
-    ctx = await asyncio.to_thread(_gather_context, chat_id, user_text)
-    relevant_axioms = ctx["relevant_axioms"]
-    relevant_edges = ctx["relevant_edges"]
-    live_theorems = ctx["live_theorems"]
+    base = await asyncio.to_thread(_gather_base_context, chat_id)
+    live_theorems = base["live_theorems"]
+    history = base["history"]
+    chat_meta = await asyncio.to_thread(cdb.get_chat, chat_id) or {}
+    reasoner_mode = (chat_meta.get("reasoner_mode") or "default").lower()
+
+    relevant_axioms, relevant_edges, ranking_scores, retrieval_debug = \
+        await _retrieve(user_text, base)
 
     await emit(chat_id, "context_ready", {
         "axiom_ids": [a["id"] for a in relevant_axioms],
         "edge_ids": [e["id"] for e in relevant_edges],
         "theorem_ids": [t["id"] for t in live_theorems],
-        "ranking_scores": ctx["ranking_scores"],
-        "graph_source": ctx.get("graph_source", "live"),
+        "ranking_scores": ranking_scores,
+        "graph_source": base.get("graph_source", "live"),
+        "retrieval_debug": retrieval_debug,
     })
 
+    # ------------------------------------------------------------------
+    # Apply-reasoner dispatch. When reasoner_mode='apply', we hand the
+    # turn off to the defeasible engine in apply_reasoner/. It owns its
+    # own LLM-call schedule (atomic batched judges), persists theorems,
+    # and persists the final assistant message itself. We share the same
+    # retrieval output for fair comparison with default/strict.
+    # ------------------------------------------------------------------
+    if reasoner_mode == "apply":
+        all_axioms_by_id = {a["id"]: a for a in base["all_axioms"]}
+        return await apply_runner.run_apply_turn(
+            chat_id=chat_id,
+            user_message_id=user_message_id,
+            user_text=user_text,
+            history=history[:-1],   # last entry IS this user message
+            relevant_axioms=relevant_axioms,
+            relevant_edges=relevant_edges,
+            all_axioms_by_id=all_axioms_by_id,
+            emit=emit,
+        )
+
+    # CONTRACT — the reasoner prompt below is intentionally identical
+    # to before the concept layer existed. It receives axioms, edges,
+    # theorems, and history; never concepts. Concepts only influenced
+    # WHICH axioms ended up in `relevant_axioms` above. This is the
+    # binding grounding contract from the user's plan: concepts route,
+    # axioms ground, theorems trace, citations validate.
     sys_prompt = prompts.build_system_prompt()
     user_prompt = prompts.build_user_prompt(
         user_message=user_text,
         relevant_axioms=relevant_axioms,
         relevant_edges=relevant_edges,
         live_theorems=live_theorems,
-        history=ctx["history"][:-1],   # last entry IS this user message
+        history=history[:-1],   # last entry IS this user message
     )
 
     # Live state shared between the streaming callback and the post-stream
@@ -545,6 +803,75 @@ async def run_turn(chat_id: str, user_message_id: str, user_text: str) -> dict:
                 "warnings": warnings,
             }
             final_text = final_payload["answer"]["text"]
+
+            # ----------------------------------------------------------------
+            # Strict reasoner mode — run the four-guard gate after a draft
+            # ANSWER is built. May downgrade to ASK if blocking conditions
+            # are uncertain. See backend/app/reason/consult/strict_gate.py.
+            # ----------------------------------------------------------------
+            if reasoner_mode == "strict":
+                cited_axiom_ids = [c["id"] for c in cleaned_citations
+                                    if c.get("kind") == "axiom"]
+                cited_axioms_full = [axioms_by_id[i] for i in cited_axiom_ids
+                                      if i in axioms_by_id]
+
+                await emit(chat_id, "strict_gate_started", {
+                    "n_cited_axioms": len(cited_axioms_full),
+                    "draft_answer_preview": final_text[:240],
+                })
+
+                report = await strict_gate_mod.run_strict_gate(
+                    user_text=user_text,
+                    history=history[:-1],
+                    draft_answer_text=final_text,
+                    cited_axioms=cited_axioms_full,
+                    relevant_edges=relevant_edges,
+                    axioms_by_id=axioms_by_id,
+                )
+                # Inference Rule Registration check (Guard #4) — runs on the
+                # theorems we already persisted this turn.
+                report.rule_checks = strict_gate_mod.validate_theorem_rules(
+                    persisted_theorems
+                )
+
+                report_dict = report.to_dict()
+                final_payload["strict_gate_report"] = report_dict
+
+                await emit(chat_id, "strict_gate_finished", report_dict)
+
+                if report.blocking_decision.get("block"):
+                    forced_q = (
+                        report.blocking_decision.get("suggested_ask")
+                        or "I need one more fact before I can answer that — "
+                           "could you tell me more about your situation?"
+                    )
+                    await emit(chat_id, "strict_gate_blocked_answer", {
+                        "reason": report.blocking_decision.get("reason"),
+                        "forced_question": forced_q,
+                        "uncertain_override_count":
+                            report.blocking_decision.get("uncertain_override_count"),
+                        "uncertain_prescriptive_count":
+                            report.blocking_decision.get("uncertain_prescriptive_count"),
+                    })
+                    # Preserve the original draft + the gate report; switch
+                    # the user-facing decision to ASK with the gate's question.
+                    draft_answer_snapshot = dict(final_payload["answer"])
+                    final_payload = {
+                        "decision": "ask",
+                        "ask": {
+                            "question": forced_q,
+                            "why_it_matters": report.blocking_decision.get("reason") or "",
+                            "blocked_axioms": cited_axiom_ids,
+                        },
+                        "theorems_derived": [t["id"] for t in persisted_theorems],
+                        "warnings": warnings + [{
+                            "type": "strict_gate_forced_ask",
+                            "reason": report.blocking_decision.get("reason"),
+                        }],
+                        "strict_gate_report": report_dict,
+                        "strict_gate_blocked_draft_answer": draft_answer_snapshot,
+                    }
+                    final_text = forced_q
 
     elif decision == "ask":
         final_payload = {

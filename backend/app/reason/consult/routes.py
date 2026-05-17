@@ -41,6 +41,7 @@ class CreateChatBody(BaseModel):
     title: str | None = None
     base_snapshot_id: str | None = None
     reply_model: str = "sonnet"
+    reasoner_mode: str = "default"        # "default" | "strict" | "apply"
     meta: dict | None = None
 
 
@@ -63,6 +64,7 @@ def create_chat(body: CreateChatBody):
         title=body.title,
         base_snapshot_id=body.base_snapshot_id,
         reply_model=body.reply_model,
+        reasoner_mode=body.reasoner_mode,
         meta=body.meta,
     )
     return {"chat": chat}

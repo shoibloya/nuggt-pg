@@ -49,8 +49,60 @@ type Chat = {
   status: "active" | "closed";
   base_snapshot_id: string | null;
   reply_model: string;
+  reasoner_mode?: ReasonerMode;
   created_at: number;
   last_activity_at: number;
+};
+
+type ReasonerMode = "default" | "strict" | "apply";
+
+type StrictGateCheck = {
+  edge_id?: string;
+  axiom_id?: string;
+  from_axiom_id?: string;
+  to_axiom_id?: string;
+  condition?: string;
+  preconditions_summary?: string;
+  verdict?: "satisfied" | "not_satisfied" | "uncertain";
+  acknowledged?: boolean;
+  reason?: string;
+};
+
+type StrictGateRuleCheck = {
+  theorem_id?: string;
+  rule_id?: string;
+  natural?: string;
+  valid: boolean;
+  reason?: string;
+};
+
+type StrictGateReport = {
+  started_at: number;
+  finished_at: number;
+  elapsed_ms: number;
+  inputs_summary: {
+    n_cited_axioms: number;
+    n_override_edges_to_check: number;
+    n_prescriptive_to_check: number;
+    n_contradicts_pairs_to_check: number;
+    history_turns_considered: number;
+  };
+  judgment: {
+    override_checks: StrictGateCheck[];
+    prescriptive_checks: StrictGateCheck[];
+    tension_checks: StrictGateCheck[];
+    blocking_decision?: { block?: boolean; reason?: string; suggested_ask?: string };
+  };
+  blocking_decision: {
+    block: boolean;
+    reason: string;
+    suggested_ask: string;
+    uncertain_override_count: number;
+    uncertain_prescriptive_count: number;
+  };
+  rule_checks: StrictGateRuleCheck[];
+  raw_llm_text?: string;
+  error?: string;
 };
 
 type Snapshot = {
@@ -83,14 +135,132 @@ type Theorem = {
 
 type Citation = { kind: "axiom" | "theorem"; id: string; verbatim_substring?: string };
 
+type ApplyFact = {
+  fact_id: string;
+  text: string;
+  source_msg_idx: number;
+  confidence: "HIGH" | "MEDIUM" | "LOW";
+  negation: boolean;
+};
+
+type ApplyJudge = {
+  verdict: "HOLDS" | "DOES_NOT_HOLD" | "UNKNOWN";
+  reasoning?: string;
+  missing_fact?: string;
+  cached?: boolean;
+};
+
+type ApplyOverrideStep = {
+  edge_id: string;
+  overriding_axiom_id: string;
+  overridden_axiom_id: string;
+  condition_text: string;
+  verdict: ApplyJudge["verdict"];
+  reasoning?: string;
+  missing_fact?: string;
+  fires: boolean;
+  nested_overrides_fired?: string[];
+  chain_summary?: string;
+  cached?: boolean;
+};
+
+type ApplyTension = {
+  edge_id: string;
+  axiom_a_id: string;
+  axiom_b_id: string;
+  condition_text?: string;
+  verdict: ApplyJudge["verdict"];
+  reasoning?: string;
+  fires: boolean;
+};
+
+type ApplySpecialization = {
+  refines_edge_id: string;
+  parent_axiom_id: string;
+  child_axiom_id: string;
+  verdict: ApplyJudge["verdict"];
+  reasoning?: string;
+  promoted: boolean;
+};
+
+type ApplyEvaluation = {
+  axiom_id: string;
+  status:
+    | "PENDING"
+    | "APPLIED"
+    | "OVERRIDDEN"
+    | "DROPPED"
+    | "BLOCKED_ON_QUESTION"
+    | "DEMOTED";
+  applicability?: ApplyJudge | null;
+  overrides_evaluated?: ApplyOverrideStep[];
+  fired_override?: ApplyOverrideStep | null;
+  tensions?: ApplyTension[];
+  specializations?: ApplySpecialization[];
+  blocking_question_ids?: string[];
+  demoted_by_axiom_id?: string | null;
+  facts_used?: string[];
+  notes?: string[];
+};
+
+type ApplyQuestion = {
+  question_id: string;
+  natural: string;
+  missing_fact_text: string;
+  blocking_axiom_ids: string[];
+  blocking_override_edge_ids: string[];
+  flip_impact: number;
+  branch_attempted: boolean;
+  branch_skip_reason?: string;
+};
+
+type ApplyTheorem = {
+  theorem_id: string;
+  rule_id: string;
+  natural: string;
+  reasoning: string;
+  strength: string;
+  premises: { kind: string; id?: string; text?: string }[];
+  formal?: string | null;
+  predicate?: string | null;
+};
+
+type ApplyReport = {
+  started_at: number;
+  finished_at: number;
+  elapsed_ms: number;
+  goal?: { natural: string; goal_type: string; decision_required: string } | null;
+  facts: ApplyFact[];
+  seed_axiom_ids: string[];
+  candidate_axiom_ids: string[];
+  evaluations: ApplyEvaluation[];
+  questions: ApplyQuestion[];
+  theorems: ApplyTheorem[];
+  chosen_question?: ApplyQuestion | null;
+  final_decision: "ask" | "answer" | "no_ground" | "";
+  answer_text: string;
+  answer_headline: string;
+  answer_tentative: boolean;
+  cited_axiom_ids: string[];
+  cited_theorem_ids: string[];
+  llm_call_count: number;
+  llm_cache_hits: number;
+  stage_timings_ms: Record<string, number>;
+  error?: string;
+};
+
 type AssistantPayload = {
   decision: "answer" | "ask" | "pending" | "error";
+  reasoner_mode?: ReasonerMode;
   ask?: { question: string; why_it_matters: string; blocked_axioms: string[] };
   answer?: { text: string; headline: string; tentative: boolean; citations: Citation[] };
   theorems_derived?: string[];
   warnings?: { type: string;[k: string]: unknown }[];
   focus_chain?: { axioms?: string[]; edges?: string[]; note?: string }[];
   context?: { axiom_ids: string[]; edge_ids: string[]; theorem_ids: string[] };
+  strict_gate_report?: StrictGateReport;
+  strict_gate_blocked_draft_answer?: { text: string; headline: string; tentative: boolean; citations: Citation[] };
+  apply_report?: ApplyReport;
 };
 
 type Message = {
@@ -171,6 +341,7 @@ export default function ReasonTestPage() {
   // (whatever the base graph looks like at turn-time, may drift as
   // refinement runs). A starred snapshot makes the chat reproducible.
   const [pickedSnapshotId, setPickedSnapshotId] = useState<string | null>(null);
+  const [pickedReasonerMode, setPickedReasonerMode] = useState<ReasonerMode>("default");
 
   const chatRef = useRef<Chat | null>(null);
   const eventCount = useRef(0);
@@ -244,13 +415,20 @@ export default function ReasonTestPage() {
       const snapLabel = pickedSnapshotId
         ? snapshots.find((s) => s.id === pickedSnapshotId)?.name || pickedSnapshotId.slice(0, 12)
         : null;
-      const titleSuffix = snapLabel ? ` · ${snapLabel}` : "";
+      const modeSuffix =
+        pickedReasonerMode === "strict"
+          ? " · strict"
+          : pickedReasonerMode === "apply"
+          ? " · apply"
+          : "";
+      const titleSuffix = (snapLabel ? ` · ${snapLabel}` : "") + modeSuffix;
       const r = await fetch(`${BACKEND}/api/reason/consult/chats`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           title: `chat ${new Date().toLocaleString()}${titleSuffix}`,
           base_snapshot_id: pickedSnapshotId,
+          reasoner_mode: pickedReasonerMode,
         }),
       });
       if (!r.ok) throw new Error(await r.text());
@@ -262,7 +440,7 @@ export default function ReasonTestPage() {
     } finally {
       setBusy(false);
     }
-  }, [openChat, pickedSnapshotId, snapshots]);
+  }, [openChat, pickedSnapshotId, pickedReasonerMode, snapshots]);
 
   const deleteChat = useCallback(async (chatId: string) => {
     if (!confirm("Delete this chat and all its theorems?")) return;
@@ -470,6 +648,7 @@ export default function ReasonTestPage() {
       <header className="border-b border-zinc-900 bg-zinc-950 px-4 py-2 flex items-center gap-3">
         <a href="/" className="text-zinc-500 hover:text-zinc-200 text-xs">← home</a>
         <a href="/reason" className="text-zinc-500 hover:text-zinc-200 text-xs">/reason</a>
+        <a href="/concepts" className="text-zinc-500 hover:text-zinc-200 text-xs">/concepts</a>
         <span className="text-emerald-400 font-bold text-sm">/reason-test</span>
         <span className="text-zinc-600 text-[10px]">consult the graph · LLM-as-reasoner · per-chat theorems</span>
         <div className="flex-1" />
@@ -501,13 +680,42 @@ export default function ReasonTestPage() {
                 );
               })}
             </select>
+            <div
+              className="grid grid-cols-3 gap-1"
+              title="Default = current reasoner (LLM follows prompt). Strict = adds hard guards (override / prescriptive / tension / rule). Apply = defeasible engine: deterministic control flow, atomic LLM judgments, recursive override resolution, R4 counterfactual branching, and concrete derived theorems."
+            >
+              <button
+                onClick={() => setPickedReasonerMode("default")}
+                className={`px-2 py-1 rounded text-[10px] font-bold border ${
+                  pickedReasonerMode === "default"
+                    ? "bg-emerald-950/60 border-emerald-700 text-emerald-200"
+                    : "bg-black border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                }`}
+              >default</button>
+              <button
+                onClick={() => setPickedReasonerMode("strict")}
+                className={`px-2 py-1 rounded text-[10px] font-bold border ${
+                  pickedReasonerMode === "strict"
+                    ? "bg-amber-950/60 border-amber-700 text-amber-200"
+                    : "bg-black border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                }`}
+              >strict ⛨</button>
+              <button
+                onClick={() => setPickedReasonerMode("apply")}
+                className={`px-2 py-1 rounded text-[10px] font-bold border ${
+                  pickedReasonerMode === "apply"
+                    ? "bg-sky-950/60 border-sky-700 text-sky-200"
+                    : "bg-black border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                }`}
+              >apply ⚙</button>
+            </div>
             <button
               onClick={newChat}
               disabled={busy}
               className="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-xs font-bold text-emerald-50"
-              title={pickedSnapshotId ? "Create a chat pinned to the selected snapshot" : "Create a chat against the live graph"}
+              title={`Create a chat with reasoner=${pickedReasonerMode}${pickedSnapshotId ? " pinned to snapshot" : " on live graph"}`}
             >
-              + new chat{pickedSnapshotId ? " · ★ pinned" : ""}
+              + new chat{pickedSnapshotId ? " · ★" : ""}{pickedReasonerMode === "strict" ? " · ⛨" : pickedReasonerMode === "apply" ? " · ⚙" : ""}
             </button>
             {snapshots.length === 0 && (
               <div className="text-[9px] text-zinc-600 px-1 italic leading-tight">
@@ -529,7 +737,21 @@ export default function ReasonTestPage() {
                 onClick={() => openChat(c.id)}
               >
                 <div className="flex-1 min-w-0">
-                  <div className="truncate text-zinc-200">{c.title || c.id}</div>
+                  <div className="flex items-center gap-1">
+                    <div className="truncate text-zinc-200 flex-1">{c.title || c.id}</div>
+                    {c.reasoner_mode === "strict" && (
+                      <span
+                        className="text-[8px] px-1 py-px rounded bg-amber-950/60 text-amber-300 border border-amber-800 shrink-0"
+                        title="Strict reasoner: override / prescriptive / tension / rule guards enforced"
+                      >⛨</span>
+                    )}
+                    {c.reasoner_mode === "apply" && (
+                      <span
+                        className="text-[8px] px-1 py-px rounded bg-sky-950/60 text-sky-300 border border-sky-800 shrink-0"
+                        title="Apply reasoner: defeasible engine with atomic semantic judgments and concrete derived theorems"
+                      >⚙</span>
+                    )}
+                  </div>
                   <div className="text-[9px] text-zinc-500">{new Date(c.last_activity_at * 1000).toLocaleString()}</div>
                 </div>
                 <button
@@ -557,6 +779,22 @@ export default function ReasonTestPage() {
                 ★ {snapshots.find((s) => s.id === chat.base_snapshot_id)?.name
                     || snapshots.find((s) => s.id === chat.base_snapshot_id)?.label
                     || chat.base_snapshot_id.slice(0, 14)}
+              </span>
+            )}
+            {chat?.reasoner_mode === "strict" && (
+              <span
+                className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/60 text-amber-200 border border-amber-700"
+                title="Strict reasoner — override / prescriptive / tension / inference-rule guards are enforced server-side"
+              >
+                ⛨ strict
+              </span>
+            )}
+            {chat?.reasoner_mode === "apply" && (
+              <span
+                className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950/60 text-sky-200 border border-sky-700"
+                title="Apply reasoner — defeasible engine with atomic semantic judgments, recursive override resolution, and concrete derived theorems"
+              >
+                ⚙ apply
               </span>
             )}
             {liveTurn && (
@@ -780,6 +1018,23 @@ function MessageBlock({
           <div className="text-red-400 italic text-xs">an error occurred while reasoning. see logs.</div>
         )}
 
+        {p?.strict_gate_report && (
+          <StrictGateReportPanel
+            report={p.strict_gate_report}
+            blockedDraftAnswer={p.strict_gate_blocked_draft_answer}
+            axiomById={axiomById}
+            onAxiomFocus={onAxiomFocus}
+          />
+        )}
+
+        {p?.apply_report && (
+          <ApplyReasonerReportPanel
+            report={p.apply_report}
+            axiomById={axiomById}
+            onAxiomFocus={onAxiomFocus}
+          />
+        )}
+
         {(p?.warnings && p.warnings.length > 0) && (
           <details className="text-[10px] text-amber-400">
             <summary className="cursor-pointer">{p.warnings.length} validation note{p.warnings.length === 1 ? "" : "s"}</summary>
@@ -792,6 +1047,810 @@ function MessageBlock({
         )}
       </div>
     </div>
+  );
+}
+
+function StrictGateReportPanel({
+  report,
+  blockedDraftAnswer,
+  axiomById,
+  onAxiomFocus,
+}: {
+  report: StrictGateReport;
+  blockedDraftAnswer?: AssistantPayload["strict_gate_blocked_draft_answer"];
+  axiomById: Map<string, Axiom>;
+  onAxiomFocus: (a: Axiom) => void;
+}) {
+  const blocked = !!report.blocking_decision?.block;
+  const j = report.judgment;
+  const ovChecks = j?.override_checks || [];
+  const prChecks = j?.prescriptive_checks || [];
+  const tnChecks = j?.tension_checks || [];
+  const ruChecks = report.rule_checks || [];
+
+  const ovUncertain = ovChecks.filter((c) => c.verdict === "uncertain").length;
+  const prUncertain = prChecks.filter((c) => c.verdict === "uncertain").length;
+  const tnUnacked = tnChecks.filter((c) => c.acknowledged === false).length;
+  const ruInvalid = ruChecks.filter((c) => !c.valid).length;
+
+  const headerColor = blocked
+    ? "bg-amber-950/40 border-amber-700 text-amber-200"
+    : "bg-emerald-950/30 border-emerald-800 text-emerald-200";
+  const headerBadge = blocked ? "⛨ BLOCKED → forced ask" : "⛨ PASSED";
+
+  const verdictPill = (verdict?: string) => {
+    if (verdict === "satisfied") return <span className="text-emerald-400">✓ satisfied</span>;
+    if (verdict === "not_satisfied") return <span className="text-zinc-400">✗ not satisfied</span>;
+    if (verdict === "uncertain") return <span className="text-amber-400">⚠ uncertain → blocks</span>;
+    return <span className="text-zinc-500">{verdict || "?"}</span>;
+  };
+
+  const ackPill = (ack?: boolean) =>
+    ack ? <span className="text-emerald-400">✓ acknowledged</span>
+        : <span className="text-amber-400">⚠ not acknowledged</span>;
+
+  return (
+    <div className={`mt-2 rounded border ${headerColor} p-2.5 text-[11px] space-y-2`}>
+      <div className="flex items-center gap-2">
+        <span className="font-bold tracking-wide">{headerBadge}</span>
+        <span className="text-zinc-500">·</span>
+        <span className="text-zinc-400">{report.elapsed_ms}ms</span>
+        <span className="text-zinc-500">·</span>
+        <span className="text-zinc-400">
+          {report.inputs_summary.n_cited_axioms} cite ·{" "}
+          {report.inputs_summary.n_override_edges_to_check} ovr ·{" "}
+          {report.inputs_summary.n_prescriptive_to_check} prescr ·{" "}
+          {report.inputs_summary.n_contradicts_pairs_to_check} tens
+        </span>
+      </div>
+
+      {blocked && (
+        <div className="bg-amber-950/40 border border-amber-800 rounded p-2 space-y-1">
+          <div className="text-amber-300 font-bold">Why blocked: <span className="font-normal text-amber-100">{report.blocking_decision.reason}</span></div>
+          <div className="text-amber-200">
+            Forced question →{" "}
+            <span className="bg-black/30 px-1.5 py-0.5 rounded text-amber-100">
+              {report.blocking_decision.suggested_ask || "(none provided — using fallback)"}
+            </span>
+          </div>
+          <div className="text-[10px] text-amber-400/80">
+            {report.blocking_decision.uncertain_override_count} unresolved override condition(s),{" "}
+            {report.blocking_decision.uncertain_prescriptive_count} unresolved prescriptive precondition(s)
+          </div>
+          {blockedDraftAnswer && (
+            <details className="mt-1">
+              <summary className="cursor-pointer text-zinc-400 text-[10px]">
+                see the draft answer that was blocked
+              </summary>
+              <div className="mt-1 p-2 bg-black/40 border border-zinc-800 rounded text-zinc-300 italic">
+                {blockedDraftAnswer.text}
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+
+      {/* Override checks */}
+      <details open={ovUncertain > 0} className="group">
+        <summary className="cursor-pointer text-zinc-300 select-none">
+          ▸ Override conditions{" "}
+          <span className="text-zinc-500">[{ovChecks.length}]</span>
+          {ovUncertain > 0 && (
+            <span className="text-amber-400 ml-1">· {ovUncertain} uncertain</span>
+          )}
+          {ovChecks.length === 0 && (
+            <span className="text-zinc-600 ml-1 italic">— no override edges touch the cited axioms</span>
+          )}
+        </summary>
+        {ovChecks.length > 0 && (
+          <ul className="mt-1.5 space-y-1.5 ml-3">
+            {ovChecks.map((c, i) => {
+              const fa = c.from_axiom_id ? axiomById.get(c.from_axiom_id) : null;
+              const ta = c.to_axiom_id ? axiomById.get(c.to_axiom_id) : null;
+              return (
+                <li key={i} className="bg-black/30 border border-zinc-800 rounded p-1.5">
+                  <div className="flex items-center gap-2 text-[10px]">
+                    <span className="text-zinc-500">{c.edge_id || "?"}</span>
+                    <span>{verdictPill(c.verdict)}</span>
+                  </div>
+                  {c.condition && (
+                    <div className="mt-0.5 text-zinc-400 font-mono text-[10.5px]">condition: <span className="text-emerald-300">{c.condition}</span></div>
+                  )}
+                  <div className="mt-0.5 text-zinc-300">
+                    {fa && (
+                      <button
+                        onClick={() => fa && onAxiomFocus(fa)}
+                        className="text-emerald-400 hover:underline"
+                      >{fa.id}</button>
+                    )}
+                    {fa && ta && <span className="text-zinc-600 mx-1">→ overrides →</span>}
+                    {ta && (
+                      <button
+                        onClick={() => ta && onAxiomFocus(ta)}
+                        className="text-emerald-400 hover:underline"
+                      >{ta.id}</button>
+                    )}
+                  </div>
+                  {c.reason && <div className="mt-0.5 text-zinc-500 text-[10.5px] italic">{c.reason}</div>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </details>
+
+      {/* Prescriptive checks */}
+      <details open={prUncertain > 0} className="group">
+        <summary className="cursor-pointer text-zinc-300 select-none">
+          ▸ Prescriptive preconditions{" "}
+          <span className="text-zinc-500">[{prChecks.length}]</span>
+          {prUncertain > 0 && (
+            <span className="text-amber-400 ml-1">· {prUncertain} uncertain</span>
+          )}
+          {prChecks.length === 0 && (
+            <span className="text-zinc-600 ml-1 italic">— no prescriptive (must/should) axioms cited</span>
+          )}
+        </summary>
+        {prChecks.length > 0 && (
+          <ul className="mt-1.5 space-y-1.5 ml-3">
+            {prChecks.map((c, i) => {
+              const ax = c.axiom_id ? axiomById.get(c.axiom_id) : null;
+              return (
+                <li key={i} className="bg-black/30 border border-zinc-800 rounded p-1.5">
+                  <div className="flex items-center gap-2 text-[10px]">
+                    {ax ? (
+                      <button onClick={() => onAxiomFocus(ax)} className="text-emerald-400 hover:underline">
+                        {ax.id}
+                      </button>
+                    ) : (
+                      <span className="text-zinc-500">{c.axiom_id || "?"}</span>
+                    )}
+                    <span>{verdictPill(c.verdict)}</span>
+                  </div>
+                  {c.preconditions_summary && (
+                    <div className="mt-0.5 text-zinc-400 text-[10.5px]">
+                      preconditions: <span className="text-zinc-300">{c.preconditions_summary}</span>
+                    </div>
+                  )}
+                  {c.reason && <div className="mt-0.5 text-zinc-500 text-[10.5px] italic">{c.reason}</div>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </details>
+
+      {/* Tension checks */}
+      <details open={tnUnacked > 0} className="group">
+        <summary className="cursor-pointer text-zinc-300 select-none">
+          ▸ Contradicts pairs{" "}
+          <span className="text-zinc-500">[{tnChecks.length}]</span>
+          {tnUnacked > 0 && (
+            <span className="text-amber-400 ml-1">· {tnUnacked} unacknowledged (warn only)</span>
+          )}
+          {tnChecks.length === 0 && (
+            <span className="text-zinc-600 ml-1 italic">— no contradicting pair among cited</span>
+          )}
+        </summary>
+        {tnChecks.length > 0 && (
+          <ul className="mt-1.5 space-y-1.5 ml-3">
+            {tnChecks.map((c, i) => {
+              const fa = c.from_axiom_id ? axiomById.get(c.from_axiom_id) : null;
+              const ta = c.to_axiom_id ? axiomById.get(c.to_axiom_id) : null;
+              return (
+                <li key={i} className="bg-black/30 border border-zinc-800 rounded p-1.5">
+                  <div className="flex items-center gap-2 text-[10px]">
+                    <span className="text-zinc-500">{c.edge_id || "?"}</span>
+                    <span>{ackPill(c.acknowledged)}</span>
+                  </div>
+                  <div className="mt-0.5 text-zinc-300">
+                    {fa && (
+                      <button onClick={() => fa && onAxiomFocus(fa)} className="text-emerald-400 hover:underline">{fa.id}</button>
+                    )}
+                    {fa && ta && <span className="text-zinc-600 mx-1">↔ contradicts ↔</span>}
+                    {ta && (
+                      <button onClick={() => ta && onAxiomFocus(ta)} className="text-emerald-400 hover:underline">{ta.id}</button>
+                    )}
+                  </div>
+                  {c.reason && <div className="mt-0.5 text-zinc-500 text-[10.5px] italic">{c.reason}</div>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </details>
+
+      {/* Inference-rule checks */}
+      <details open={ruInvalid > 0} className="group">
+        <summary className="cursor-pointer text-zinc-300 select-none">
+          ▸ Inference rules registered{" "}
+          <span className="text-zinc-500">[{ruChecks.length} theorems]</span>
+          {ruInvalid > 0 && (
+            <span className="text-red-400 ml-1">· {ruInvalid} invalid rule id</span>
+          )}
+          {ruChecks.length === 0 && (
+            <span className="text-zinc-600 ml-1 italic">— no theorems derived this turn</span>
+          )}
+        </summary>
+        {ruChecks.length > 0 && (
+          <ul className="mt-1.5 ml-3 flex flex-wrap gap-1.5">
+            {ruChecks.map((c, i) => (
+              <li key={i} className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                c.valid
+                  ? "bg-black/30 border-zinc-800 text-zinc-400"
+                  : "bg-red-950/40 border-red-800 text-red-300"
+              }`}>
+                <code>{c.theorem_id || "?"}</code>
+                <span className="mx-1 text-zinc-600">·</span>
+                <code className={c.valid ? "text-emerald-300" : "text-red-300"}>{c.rule_id || "—"}</code>
+                {!c.valid && (
+                  <span className="ml-1 text-red-400">{c.reason}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+
+      {/* Raw judgment (for debugging) */}
+      {report.raw_llm_text && (
+        <details className="group">
+          <summary className="cursor-pointer text-zinc-500 text-[10px]">▸ raw LLM judgment (debug)</summary>
+          <pre className="mt-1 p-2 bg-black/40 border border-zinc-800 rounded text-[10px] text-zinc-400 whitespace-pre-wrap max-h-64 overflow-auto">{report.raw_llm_text}</pre>
+        </details>
+      )}
+
+      {report.error && (
+        <div className="text-red-400 text-[10px]">gate error: {report.error}</div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Apply reasoner inner-workings panel
+//
+// Renders the full Stage 1 → Stage 8 trace from a persisted apply_report:
+//   * Goal & decision required
+//   * Extracted facts (with confidence pills)
+//   * Per-stage timing summary
+//   * Per-axiom evaluation cards (status, applicability verdict, override
+//     chain steps, tensions, specialisations, blocking notes)
+//   * Question queue (with R4 branch-skip indicators)
+//   * Derived theorems (rule, premises, NL derivation)
+//   * LLM-call budget summary
+// ---------------------------------------------------------------------------
+
+function ApplyReasonerReportPanel({
+  report,
+  axiomById,
+  onAxiomFocus,
+}: {
+  report: ApplyReport;
+  axiomById: Map<string, Axiom>;
+  onAxiomFocus: (a: Axiom) => void;
+}) {
+  const decision = report.final_decision || "?";
+  const headerColor =
+    decision === "answer"
+      ? "bg-sky-950/30 border-sky-800 text-sky-200"
+      : decision === "ask"
+      ? "bg-amber-950/30 border-amber-800 text-amber-200"
+      : decision === "no_ground"
+      ? "bg-zinc-950/40 border-zinc-700 text-zinc-300"
+      : "bg-zinc-950/40 border-zinc-700 text-zinc-300";
+  const headerBadge =
+    decision === "answer"
+      ? "⚙ APPLY · ANSWER"
+      : decision === "ask"
+      ? "⚙ APPLY · ASKING"
+      : decision === "no_ground"
+      ? "⚙ APPLY · NO GROUNDING"
+      : "⚙ APPLY";
+
+  const verdictPill = (verdict?: ApplyJudge["verdict"]) => {
+    if (verdict === "HOLDS") return <span className="text-emerald-400">✓ HOLDS</span>;
+    if (verdict === "DOES_NOT_HOLD") return <span className="text-zinc-400">✗ does not hold</span>;
+    if (verdict === "UNKNOWN") return <span className="text-amber-400">⚠ unknown</span>;
+    return <span className="text-zinc-500">{verdict || "?"}</span>;
+  };
+
+  const statusPill = (s: ApplyEvaluation["status"]) => {
+    const cls: Record<ApplyEvaluation["status"], string> = {
+      APPLIED: "bg-emerald-900/40 text-emerald-300 border-emerald-800",
+      OVERRIDDEN: "bg-amber-900/40 text-amber-300 border-amber-800",
+      DROPPED: "bg-zinc-900/40 text-zinc-500 border-zinc-800",
+      BLOCKED_ON_QUESTION: "bg-amber-900/50 text-amber-200 border-amber-700",
+      DEMOTED: "bg-purple-900/40 text-purple-300 border-purple-800",
+      PENDING: "bg-zinc-900/40 text-zinc-400 border-zinc-800",
+    };
+    return (
+      <span className={`text-[9px] px-1 py-px rounded border font-bold ${cls[s]}`}>
+        {s.replace(/_/g, " ")}
+      </span>
+    );
+  };
+
+  const sortedEvals = [...report.evaluations].sort((a, b) => {
+    const order: Record<ApplyEvaluation["status"], number> = {
+      APPLIED: 0,
+      OVERRIDDEN: 1,
+      BLOCKED_ON_QUESTION: 2,
+      DEMOTED: 3,
+      PENDING: 4,
+      DROPPED: 5,
+    };
+    return order[a.status] - order[b.status];
+  });
+
+  const nApplied = report.evaluations.filter((e) => e.status === "APPLIED").length;
+  const nOverridden = report.evaluations.filter((e) => e.status === "OVERRIDDEN").length;
+  const nBlocked = report.evaluations.filter((e) => e.status === "BLOCKED_ON_QUESTION").length;
+  const nDropped = report.evaluations.filter((e) => e.status === "DROPPED").length;
+  const nDemoted = report.evaluations.filter((e) => e.status === "DEMOTED").length;
+  const nFiredTensions = report.evaluations.flatMap((e) => e.tensions || []).filter((t) => t.fires).length;
+
+  return (
+    <div className={`mt-2 rounded border ${headerColor} p-2.5 text-[11px] space-y-2`}>
+      {/* Header bar */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="font-bold tracking-wide">{headerBadge}</span>
+        <span className="text-zinc-500">·</span>
+        <span className="text-zinc-400">{report.elapsed_ms}ms</span>
+        <span className="text-zinc-500">·</span>
+        <span className="text-zinc-400">
+          {report.llm_call_count} LLM calls
+          {report.llm_cache_hits > 0 && (
+            <span className="text-zinc-500"> ({report.llm_cache_hits} cached)</span>
+          )}
+        </span>
+        <span className="text-zinc-500">·</span>
+        <span className="text-zinc-400">
+          {report.candidate_axiom_ids.length} candidates · {nApplied} applied
+          {nOverridden > 0 && <span className="text-amber-400"> · {nOverridden} overridden</span>}
+          {nBlocked > 0 && <span className="text-amber-300"> · {nBlocked} blocked</span>}
+          {nDemoted > 0 && <span className="text-purple-300"> · {nDemoted} demoted</span>}
+          {nDropped > 0 && <span className="text-zinc-500"> · {nDropped} dropped</span>}
+        </span>
+      </div>
+
+      {/* Goal */}
+      {report.goal && (
+        <div className="bg-black/30 border border-zinc-800 rounded p-1.5">
+          <div className="text-[9px] text-zinc-500 uppercase tracking-wider mb-0.5">Goal extracted</div>
+          <div className="text-zinc-200">{report.goal.natural}</div>
+          {report.goal.decision_required && (
+            <div className="text-[10px] text-zinc-500 italic mt-0.5">
+              decision required: {report.goal.decision_required}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Facts */}
+      <details open={report.facts.length > 0}>
+        <summary className="cursor-pointer text-zinc-300 select-none">
+          ▸ Facts extracted{" "}
+          <span className="text-zinc-500">[{report.facts.length}]</span>
+          {report.facts.length === 0 && (
+            <span className="text-zinc-600 ml-1 italic">— none extracted (early turn)</span>
+          )}
+        </summary>
+        {report.facts.length > 0 && (
+          <ul className="mt-1.5 space-y-0.5 ml-3">
+            {report.facts.map((f) => (
+              <li key={f.fact_id} className="flex items-start gap-1.5 text-zinc-300">
+                <code className="text-zinc-500">{f.fact_id}</code>
+                <span
+                  className={`text-[9px] px-1 py-px rounded border shrink-0 ${
+                    f.confidence === "HIGH"
+                      ? "border-emerald-800 text-emerald-400"
+                      : f.confidence === "MEDIUM"
+                      ? "border-zinc-700 text-zinc-300"
+                      : "border-zinc-800 text-zinc-500"
+                  }`}
+                >
+                  {f.confidence}
+                </span>
+                <span className="text-[11px]">
+                  {f.negation && <span className="text-amber-400 mr-1">¬</span>}
+                  {f.text}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+
+      {/* Per-axiom evaluation trace */}
+      <details open className="group">
+        <summary className="cursor-pointer text-zinc-300 select-none">
+          ▸ Stage 5 evaluation{" "}
+          <span className="text-zinc-500">[{report.evaluations.length} axioms]</span>
+        </summary>
+        <ul className="mt-1.5 space-y-1.5 ml-3">
+          {sortedEvals.map((ev) => (
+            <ApplyAxiomEvaluationRow
+              key={ev.axiom_id}
+              ev={ev}
+              axiomById={axiomById}
+              onAxiomFocus={onAxiomFocus}
+              verdictPill={verdictPill}
+              statusPill={statusPill}
+            />
+          ))}
+        </ul>
+      </details>
+
+      {/* Question queue */}
+      {report.questions.length > 0 && (
+        <details open={!!report.chosen_question}>
+          <summary className="cursor-pointer text-zinc-300 select-none">
+            ▸ Question queue{" "}
+            <span className="text-zinc-500">[{report.questions.length}]</span>
+            {report.chosen_question && (
+              <span className="text-amber-400 ml-1">· asked one</span>
+            )}
+            {!report.chosen_question && report.questions.length > 0 && (
+              <span className="text-emerald-400 ml-1">· R4 skipped all</span>
+            )}
+          </summary>
+          <ul className="mt-1.5 space-y-1 ml-3">
+            {report.questions.map((q) => (
+              <li
+                key={q.question_id}
+                className={`bg-black/30 border rounded p-1.5 ${
+                  report.chosen_question?.question_id === q.question_id
+                    ? "border-amber-700"
+                    : "border-zinc-800"
+                }`}
+              >
+                <div className="flex items-center gap-2 text-[10px]">
+                  <code className="text-zinc-500">{q.question_id}</code>
+                  <span className="text-zinc-400">
+                    flip impact: <span className="text-emerald-300">{q.flip_impact}</span>
+                  </span>
+                  {report.chosen_question?.question_id === q.question_id ? (
+                    <span className="text-amber-300">→ chosen</span>
+                  ) : q.branch_skip_reason ? (
+                    <span className="text-emerald-400">R4 skip</span>
+                  ) : null}
+                </div>
+                {q.natural && (
+                  <div className="mt-0.5 text-amber-200 italic">&ldquo;{q.natural}&rdquo;</div>
+                )}
+                <div className="mt-0.5 text-zinc-400 text-[10.5px]">
+                  needed: <span className="text-zinc-300">{q.missing_fact_text}</span>
+                </div>
+                {q.branch_skip_reason && (
+                  <div className="mt-0.5 text-emerald-400/80 text-[10px] italic">
+                    R4 branched: {q.branch_skip_reason}
+                  </div>
+                )}
+                {q.blocking_axiom_ids.length > 0 && (
+                  <div className="mt-0.5 flex flex-wrap gap-1 text-[10px]">
+                    <span className="text-zinc-500">blocks:</span>
+                    {q.blocking_axiom_ids.slice(0, 6).map((aid) => {
+                      const ax = axiomById.get(aid);
+                      return ax ? (
+                        <button
+                          key={aid}
+                          onClick={() => onAxiomFocus(ax)}
+                          className="text-emerald-400 hover:underline"
+                        >{aid}</button>
+                      ) : (
+                        <span key={aid} className="text-zinc-500">{aid}</span>
+                      );
+                    })}
+                    {q.blocking_axiom_ids.length > 6 && (
+                      <span className="text-zinc-500">+{q.blocking_axiom_ids.length - 6} more</span>
+                    )}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {/* Theorems derived */}
+      {report.theorems.length > 0 && (
+        <details open>
+          <summary className="cursor-pointer text-zinc-300 select-none">
+            ▸ Derived theorems{" "}
+            <span className="text-zinc-500">[{report.theorems.length}]</span>
+          </summary>
+          <ul className="mt-1.5 space-y-1 ml-3">
+            {report.theorems.map((t) => (
+              <li key={t.theorem_id} className="bg-black/30 border border-zinc-800 rounded p-1.5">
+                <div className="flex items-center gap-2 text-[10px]">
+                  <code className="text-purple-300">{t.theorem_id}</code>
+                  <span className="px-1 py-px rounded bg-purple-950/60 text-purple-200 border border-purple-800">
+                    {t.rule_id}
+                  </span>
+                  <span className="text-zinc-500">strength: {t.strength}</span>
+                  <span className="text-zinc-500 ml-auto">
+                    {t.premises.length} premise{t.premises.length === 1 ? "" : "s"}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-purple-100 text-[12px]">{t.natural}</div>
+                <div className="mt-0.5 text-zinc-400 text-[10.5px] italic">{t.reasoning}</div>
+                {t.premises.length > 0 && (
+                  <div className="mt-0.5 flex flex-wrap gap-1 text-[10px]">
+                    {t.premises.map((p, i) =>
+                      p.kind === "axiom" && p.id ? (
+                        (() => {
+                          const ax = axiomById.get(p.id);
+                          return ax ? (
+                            <button
+                              key={i}
+                              onClick={() => onAxiomFocus(ax)}
+                              className="px-1 py-px rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-emerald-400"
+                            >{p.id}</button>
+                          ) : (
+                            <span key={i} className="text-zinc-500">{p.id}</span>
+                          );
+                        })()
+                      ) : (
+                        <span
+                          key={i}
+                          className="px-1 py-px rounded bg-zinc-900 border border-zinc-800 text-zinc-400"
+                        >
+                          {p.kind}: {(p.text || "").slice(0, 60)}
+                        </span>
+                      )
+                    )}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {/* Stage timings */}
+      {Object.keys(report.stage_timings_ms).length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-zinc-500 text-[10px]">
+            ▸ Stage timings
+          </summary>
+          <div className="mt-1 ml-3 grid grid-cols-2 gap-1 text-[10px]">
+            {Object.entries(report.stage_timings_ms).map(([k, v]) => (
+              <div key={k} className="flex justify-between">
+                <span className="text-zinc-500">{k}</span>
+                <span className="text-zinc-300">{v}ms</span>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+
+      {report.error && (
+        <div className="text-red-400 text-[10px]">apply error: {report.error}</div>
+      )}
+    </div>
+  );
+}
+
+function ApplyAxiomEvaluationRow({
+  ev,
+  axiomById,
+  onAxiomFocus,
+  verdictPill,
+  statusPill,
+}: {
+  ev: ApplyEvaluation;
+  axiomById: Map<string, Axiom>;
+  onAxiomFocus: (a: Axiom) => void;
+  verdictPill: (v?: ApplyJudge["verdict"]) => JSX.Element;
+  statusPill: (s: ApplyEvaluation["status"]) => JSX.Element;
+}) {
+  const ax = axiomById.get(ev.axiom_id);
+  const fired = ev.fired_override;
+  const overrideSteps = ev.overrides_evaluated || [];
+  const tensions = ev.tensions || [];
+  const specs = ev.specializations || [];
+  const importantStep =
+    fired ||
+    overrideSteps.find((s) => s.verdict === "UNKNOWN") ||
+    overrideSteps[0];
+
+  return (
+    <li className="bg-black/30 border border-zinc-800 rounded p-1.5">
+      <div className="flex items-center gap-2 text-[10px] flex-wrap">
+        {statusPill(ev.status)}
+        {ax ? (
+          <button
+            onClick={() => onAxiomFocus(ax)}
+            className="text-emerald-400 hover:underline font-mono"
+          >{ev.axiom_id}</button>
+        ) : (
+          <code className="text-zinc-500">{ev.axiom_id}</code>
+        )}
+        {ax && <span className="text-zinc-500 truncate max-w-[55%]">{ax.predicate}</span>}
+        {ax?.modality && <span className="text-zinc-600">·{ax.modality}</span>}
+        {ax?.strength && <span className="text-zinc-600">·{ax.strength}</span>}
+      </div>
+      {ax && (
+        <div className="mt-0.5 text-zinc-300 text-[11px]">{ax.natural}</div>
+      )}
+      {ev.applicability && (
+        <div className="mt-0.5 text-[10.5px]">
+          <span className="text-zinc-500">applicability:</span>{" "}
+          {verdictPill(ev.applicability.verdict)}
+          {ev.applicability.cached && (
+            <span className="text-zinc-600 ml-1">(cached)</span>
+          )}
+          {ev.applicability.reasoning && (
+            <span className="text-zinc-400 italic ml-1">— {ev.applicability.reasoning}</span>
+          )}
+          {ev.applicability.missing_fact && (
+            <div className="mt-0.5 text-amber-400 text-[10px]">
+              ↳ needs: {ev.applicability.missing_fact}
+            </div>
+          )}
+        </div>
+      )}
+
+      {ev.demoted_by_axiom_id && (
+        <div className="mt-0.5 text-purple-300 text-[10px]">
+          demoted by: <code>{ev.demoted_by_axiom_id}</code>
+        </div>
+      )}
+
+      {/* Override chain */}
+      {overrideSteps.length > 0 && (
+        <details open={!!fired || ev.status === "BLOCKED_ON_QUESTION"} className="mt-0.5">
+          <summary className="cursor-pointer text-[10px] text-zinc-400 select-none">
+            ▸ override chain
+            <span className="text-zinc-500"> [{overrideSteps.length} step{overrideSteps.length === 1 ? "" : "s"}]</span>
+            {fired && <span className="text-amber-400 ml-1">· FIRED</span>}
+          </summary>
+          <ul className="mt-1 ml-3 space-y-0.5">
+            {overrideSteps.map((s, i) => (
+              <li
+                key={i}
+                className={`text-[10px] p-1 rounded border ${
+                  s.fires
+                    ? "bg-amber-950/30 border-amber-800"
+                    : s.verdict === "UNKNOWN"
+                    ? "bg-amber-950/10 border-amber-900/50"
+                    : "bg-black/20 border-zinc-800"
+                }`}
+              >
+                <div className="flex items-center gap-1 flex-wrap">
+                  <code className="text-zinc-500">{s.edge_id}</code>
+                  <span>{verdictPill(s.verdict)}</span>
+                  {s.fires && <span className="text-amber-300 font-bold">→ FIRES</span>}
+                  {(() => {
+                    const o = axiomById.get(s.overriding_axiom_id);
+                    return o ? (
+                      <button onClick={() => onAxiomFocus(o)} className="text-emerald-400 hover:underline">
+                        {s.overriding_axiom_id}
+                      </button>
+                    ) : (
+                      <span className="text-zinc-500">{s.overriding_axiom_id}</span>
+                    );
+                  })()}
+                  <span className="text-zinc-600">overrides</span>
+                  {(() => {
+                    const o = axiomById.get(s.overridden_axiom_id);
+                    return o ? (
+                      <button onClick={() => onAxiomFocus(o)} className="text-emerald-400 hover:underline">
+                        {s.overridden_axiom_id}
+                      </button>
+                    ) : (
+                      <span className="text-zinc-500">{s.overridden_axiom_id}</span>
+                    );
+                  })()}
+                </div>
+                {s.condition_text && (
+                  <div className="text-zinc-400 mt-0.5">
+                    condition: <span className="font-mono text-zinc-300">{s.condition_text}</span>
+                  </div>
+                )}
+                {s.reasoning && (
+                  <div className="text-zinc-500 italic">— {s.reasoning}</div>
+                )}
+                {s.missing_fact && (
+                  <div className="text-amber-400">↳ needs: {s.missing_fact}</div>
+                )}
+                {s.chain_summary && s.chain_summary !== s.reasoning && (
+                  <div className="text-zinc-600 text-[9.5px]">[{s.chain_summary}]</div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {/* Tensions */}
+      {tensions.length > 0 && (
+        <details className="mt-0.5">
+          <summary className="cursor-pointer text-[10px] text-zinc-400 select-none">
+            ▸ tensions <span className="text-zinc-500">[{tensions.length}]</span>
+            {tensions.some((t) => t.fires) && (
+              <span className="text-amber-400 ml-1">· {tensions.filter((t) => t.fires).length} firing</span>
+            )}
+          </summary>
+          <ul className="mt-1 ml-3 space-y-0.5">
+            {tensions.map((t) => {
+              const other = t.axiom_a_id === ev.axiom_id ? t.axiom_b_id : t.axiom_a_id;
+              const o = axiomById.get(other);
+              return (
+                <li
+                  key={t.edge_id}
+                  className={`text-[10px] p-1 rounded border ${
+                    t.fires
+                      ? "bg-amber-950/30 border-amber-800"
+                      : "bg-black/20 border-zinc-800"
+                  }`}
+                >
+                  <div className="flex items-center gap-1">
+                    <code className="text-zinc-500">{t.edge_id}</code>
+                    <span>{verdictPill(t.verdict)}</span>
+                    <span className="text-zinc-600">↔</span>
+                    {o ? (
+                      <button onClick={() => onAxiomFocus(o)} className="text-emerald-400 hover:underline">
+                        {other}
+                      </button>
+                    ) : (
+                      <span className="text-zinc-500">{other}</span>
+                    )}
+                    {t.fires && <span className="text-amber-300">FIRES</span>}
+                  </div>
+                  {t.reasoning && <div className="text-zinc-500 italic">— {t.reasoning}</div>}
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      )}
+
+      {/* Specialisations */}
+      {specs.length > 0 && (
+        <details className="mt-0.5">
+          <summary className="cursor-pointer text-[10px] text-zinc-400 select-none">
+            ▸ specialisations <span className="text-zinc-500">[{specs.length}]</span>
+            {specs.some((s) => s.promoted) && (
+              <span className="text-purple-300 ml-1">· {specs.filter((s) => s.promoted).length} promoted</span>
+            )}
+          </summary>
+          <ul className="mt-1 ml-3 space-y-0.5">
+            {specs.map((s) => (
+              <li
+                key={s.refines_edge_id}
+                className={`text-[10px] p-1 rounded border ${
+                  s.promoted
+                    ? "bg-purple-950/30 border-purple-800"
+                    : "bg-black/20 border-zinc-800"
+                }`}
+              >
+                <div className="flex items-center gap-1">
+                  <code className="text-zinc-500">{s.refines_edge_id}</code>
+                  <span>{verdictPill(s.verdict)}</span>
+                  <span className="text-zinc-500">parent</span>
+                  <code className="text-zinc-400">{s.parent_axiom_id}</code>
+                  <span className="text-zinc-500">child</span>
+                  <code className="text-zinc-400">{s.child_axiom_id}</code>
+                  {s.promoted && <span className="text-purple-300">PROMOTED</span>}
+                </div>
+                {s.reasoning && <div className="text-zinc-500 italic">— {s.reasoning}</div>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {/* Notes */}
+      {ev.notes && ev.notes.length > 0 && (
+        <ul className="mt-0.5 ml-3 text-[10px] text-zinc-500">
+          {ev.notes.map((n, i) => (
+            <li key={i}>· {n}</li>
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }
 

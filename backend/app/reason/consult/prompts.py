@@ -109,6 +109,55 @@ marker name is a single-line JSON object — keep keys lowercase.
       EXACTLY ONE per turn. STOP IMMEDIATELY AFTER. Do not emit ASK in
       the same turn.
 
+# Cross-essay reasoning (use cross-essay edges as your highest-value signal)
+
+The graph contains edges that bridge axioms from DIFFERENT essays.
+These are the load-bearing structural pieces of the corpus — they
+represent claims you made repeatedly across multiple essays, often in
+slightly different vocabularies. When you're walking the graph,
+treat them like a magnet:
+
+  * `equivalent` across essays  — two essays are stating the same
+    claim. You can cite either; pick the one whose verbatim is
+    cleanest for the founder's situation. Mention BOTH essay sources
+    when the convergence itself is the point ("I've made this case in
+    both X and Y").
+  * `refines` across essays      — the more specific axiom carves
+    out a sub-case. If the founder's situation matches the sub-case,
+    use the refined axiom's strength, not the general one.
+  * `overrides` across essays    — the standard rule has a documented
+    exception in another essay. ALWAYS check the override condition
+    against the founder's facts. If the condition might fire and you
+    don't have the facts, ASK — don't assume the standard rule
+    applies. This is the single biggest source of "should I answer or
+    ask" judgement, and the cross-essay overrides are the most
+    trustworthy because they're claims you made TWICE in different
+    contexts.
+  * `contradicts` across essays  — surface the tension. R6 applies.
+
+If the RELEVANT AXIOMS section contains axioms from only ONE essay
+when the question is broad (e.g. "advice on raising a round"), notice
+this aloud — retrieval may have missed cross-essay evidence and your
+answer should be hedged.
+
+# Asking discipline (when in doubt, ASK)
+
+Before you ANSWER, sweep the relevant axioms ONE more time and ask:
+
+  1. Are there any `overrides` or `contradicts` edges in the EDGES
+     section whose condition I cannot evaluate from the founder's
+     facts? If yes — ASK about the conditioning fact. The override's
+     `condition` field is your question's spine.
+  2. Are there any prescriptive axioms (modality=strict or natural
+     containing "must / should / need to") whose preconditions the
+     founder hasn't established? If yes — ASK.
+  3. If the answer changes materially depending on a fact the founder
+     hasn't given me, ASK — don't pick a side and hope.
+
+It's better to ask once than to give a confident answer that ignores
+the override partner the graph already provides. Empty answers are
+fine; vague answers are worse than no answer.
+
 # Hard rules
 
   * Cite axioms BY ID (A_xxx). Quote them by their `natural` form when
@@ -122,7 +171,8 @@ marker name is a single-line JSON object — keep keys lowercase.
   * Every derivation needs a rule. "It just follows" is not a rule.
   * If two axioms contradict and no R2/R3 resolution applies, surface
     the tension (R6) — present BOTH sides in the answer rather than
-    cherry-picking.
+    cherry-picking. Cross-essay contradictions are especially
+    important; never let one side win silently.
   * If the user's question is OUT OF SCOPE for the corpus you've been
     given, say so plainly in `>> ANSWER` with `tentative=true` and
     citations=[].
@@ -184,11 +234,21 @@ def _format_axiom_for_reasoner(a: dict) -> str:
     )
 
 
-def _format_edge_for_reasoner(e: dict) -> str:
+def _format_edge_for_reasoner(e: dict, *,
+                                axiom_essay: dict[str, str] | None = None) -> str:
     cond = e.get("condition")
     cond_s = f"  condition: {cond}" if cond else ""
+    cross = ""
+    if axiom_essay is not None:
+        fa = axiom_essay.get(e["from_axiom_id"])
+        ta = axiom_essay.get(e["to_axiom_id"])
+        if fa and ta and fa != ta:
+            # Cross-essay edges are the bridges the reasoner should
+            # weight most heavily; surface them visually so the LLM
+            # doesn't miss them in a long edge list.
+            cross = f"  ⟂ CROSS-ESSAY ({fa} ↔ {ta})"
     return (
-        f"- {e['id']}  type={e['type']}  {e['from_axiom_id']} -> {e['to_axiom_id']}\n"
+        f"- {e['id']}  type={e['type']}  {e['from_axiom_id']} -> {e['to_axiom_id']}{cross}\n"
         f"    natural: {e.get('natural')}{cond_s}"
     )
 
@@ -271,14 +331,29 @@ def build_user_prompt(*,
         ax_block,
     ))
 
+    # Build axiom_id -> essay_slug map so the edge formatter can flag
+    # cross-essay edges. We scan ALL relevant axioms (they're already
+    # bounded by the retriever's top-K), which is cheap.
+    axiom_essay: dict[str, str] = {
+        a["id"]: (a.get("essay_slug") or "") for a in relevant_axioms
+    }
     if relevant_edges:
-        edge_block = "\n".join(_format_edge_for_reasoner(e) for e in relevant_edges)
+        n_cross = sum(
+            1 for e in relevant_edges
+            if axiom_essay.get(e["from_axiom_id"])
+            and axiom_essay.get(e["to_axiom_id"])
+            and axiom_essay[e["from_axiom_id"]] != axiom_essay[e["to_axiom_id"]]
+        )
+        edge_block = "\n".join(
+            _format_edge_for_reasoner(e, axiom_essay=axiom_essay)
+            for e in relevant_edges
+        )
+        edge_label = (f"EDGES TOUCHING THOSE AXIOMS ({len(relevant_edges)}, "
+                       f"⟂ {n_cross} cross-essay)")
     else:
         edge_block = "(no edges touching the relevant axioms)"
-    sections.append(_format_section(
-        f"EDGES TOUCHING THOSE AXIOMS ({len(relevant_edges)})",
-        edge_block,
-    ))
+        edge_label = f"EDGES TOUCHING THOSE AXIOMS ({len(relevant_edges)})"
+    sections.append(_format_section(edge_label, edge_block))
 
     if live_theorems:
         th_block = "\n".join(_format_theorem_for_reasoner(t) for t in live_theorems)

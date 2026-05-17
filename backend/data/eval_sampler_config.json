@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "locked_at": "2026-05-13",
+  "n_per_type": 20,
+  "random_seed": 42,
+  "type_A": {
+    "allowed_rules": ["R1", "R7"],
+    "max_chain_length": 3,
+    "novelty_threshold": 0.80,
+    "informative_edge_types": ["implies", "refines", "supports", "equivalent"]
+  },
+  "type_B": {
+    "tension_edge_types": ["overrides", "contradicts"],
+    "min_strength": "usual"
+  },
+  "type_C": {
+    "min_preconditions_per_axiom": 1,
+    "precondition_patterns": [
+      "if ", "when ", "requires ", "given ", "provided ",
+      "as long as ", "only if ", "assuming ", "needs "
+    ]
+  },
+  "global": {
+    "min_seed_miss_count": 1,
+    "max_target_cosine_to_seed_pool": 0.60,
+    "anti_leakage_query_rewrites": 2,
+    "thresholds": {
+      "T_theorem": 0.80,
+      "T_ask":     0.65,
+      "_note":      "Defaults from KG_EVALUATION_RUBRIC.md. Run eval_calibrate.py once on 40 hand-judged probes to lock empirically per the rubric's calibration protocol."
+    }
+  },
+  "_governance": {
+    "immutable": "Once locked, this config is treated as immutable. To change thresholds or add a new probe type, bump `version` and run a one-cycle observation period before switching the pass/fail target.",
+    "agent_isolation": "The agent system NEVER reads probe content or sampler output. Probes run via /api/reason/consult like any user."
+  }
+}

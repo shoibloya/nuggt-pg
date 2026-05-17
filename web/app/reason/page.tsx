@@ -858,6 +858,8 @@ function Header({
       <a href="/" className="text-emerald-400 font-bold hover:underline text-sm">paul-kg</a>
       <span className="text-zinc-600">/</span>
       <span className="text-zinc-200 font-bold">reason</span>
+      <a href="/reason-test" className="text-zinc-500 hover:text-zinc-200 text-xs ml-2">/reason-test</a>
+      <a href="/concepts" className="text-zinc-500 hover:text-zinc-200 text-xs">/concepts</a>
       <span className="text-[10px] text-zinc-500">FOL extraction · sonnet only · approval-gated</span>
 
       <div className="flex-1" />

@@ -1,16 +1,15 @@
 # macOS
 .DS_Store
 
-# dependencies
+# Node / Next.js
 node_modules/
 **/node_modules/
-
-# Next.js build/cache output
 .next/
 **/.next/
 out/
 dist/
 build/
+*.tsbuildinfo
 
 # logs
 *.log
@@ -19,7 +18,36 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# env
+# env (keep .env.example)
 .env
 .env.*
 !.env.example
+
+# Python
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+**/.venv/
+*.egg-info/
+
+# IDE / agent state
+.cursor/
+.claude/
+.vscode/
+.idea/
+
+# Runtime / regeneratable data
+backend/data/logs/
+
+# Test scratch / accidental artifacts
+backend/data_unit_test/
+/data/
+
+# Coverage
+.coverage
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

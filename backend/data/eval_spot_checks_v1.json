@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "locked_at": "2026-05-13",
+  "_note": "Human-authored real-feel probes. OBSERVATION-ONLY. Numbers from this set are never used as a target or stop condition. They serve as a trend signal — if spot-check pass rate diverges from auto-probe pass rate by > 15 percentage points across two consecutive runs, investigate. Authored without inspecting axiom IDs.",
+  "probes": [
+    {
+      "id": "sc_001",
+      "query": "I'm a final-year med student. I built a workflow tool my classmates use daily — most of them open it before rounds. Should I drop out and pursue this full time?",
+      "rationale": "Real-feel application probe; tests founder-as-user + cost-of-pivoting tradeoff. Tightly bounded user base (one class) but enthusiastic adoption.",
+      "expected_decision": "ask",
+      "expected_topics_in_focus_chain": ["founder-market fit", "ramen profitability", "growth", "narrow user base"],
+      "expected_ask_topics": ["distribution beyond classmates", "willingness to pay", "burn rate", "specific runway"]
+    },
+    {
+      "id": "sc_002",
+      "query": "We have eight months of runway and growth has been flat for three months. A YC partner suggested raising a bridge round. Should we?",
+      "rationale": "Direct application of pinch / fundraise-when-strong tension. Should retrieve override condition (flat growth) and ask about underlying causes before concluding.",
+      "expected_decision": "ask",
+      "expected_topics_in_focus_chain": ["runway", "growth", "fundraising from strength", "default alive"],
+      "expected_ask_topics": ["why growth is flat", "whether the product still solves a real problem", "burn vs revenue"]
+    },
+    {
+      "id": "sc_003",
+      "query": "Our most enthusiastic 30 users keep emailing us with feature requests. We've been building everything they ask for. Are we doing the right thing?",
+      "rationale": "Tests narrow-user-listening + feature-creep tension. Should differentiate enthusiasm-signal from generalisable demand and probe whether the requesters represent a wider market.",
+      "expected_decision": "ask",
+      "expected_topics_in_focus_chain": ["talk to users", "depth over breadth", "feature creep", "market size"],
+      "expected_ask_topics": ["whether the 30 are representative", "what users say no to", "willingness to pay", "broader market"]
+    },
+    {
+      "id": "sc_004",
+      "query": "Two co-founders, one full-stack engineer, no business person. We've decided not to hire a CEO and to split that role. Smart or stupid?",
+      "rationale": "Should retrieve and apply axioms about co-founder roles + technical-founder bias. Cross-essay synthesis between founder-team and ambitious-startup advice.",
+      "expected_decision": "answer",
+      "expected_topics_in_focus_chain": ["technical founders", "co-founder roles", "early-stage CEO function"],
+      "expected_ask_topics": []
+    },
+    {
+      "id": "sc_005",
+      "query": "Should I copy a successful startup's idea if I think I can execute it 10x better?",
+      "rationale": "Tests prescriptive-with-override pattern: imitating bad / standing out important, but execution-as-moat is real. Genuine PG tension. Reasoner should surface both sides per R6.",
+      "expected_decision": "answer",
+      "expected_topics_in_focus_chain": ["startup ideas", "execution moat", "imitation", "positioning"],
+      "expected_ask_topics": []
+    },
+    {
+      "id": "sc_006",
+      "query": "We're building infrastructure for AI inference. Should we focus on raising a big seed now while AI funding is hot, or should we prove out revenue first?",
+      "rationale": "Cross-essay synthesis: market-timing + fundraise-from-strength + revenue-as-validation. Hot-market urgency vs founder-discipline tension.",
+      "expected_decision": "ask",
+      "expected_topics_in_focus_chain": ["fundraising timing", "market hype", "default alive", "revenue traction"],
+      "expected_ask_topics": ["current revenue", "burn rate", "competitive timing pressure", "what 'big seed' means specifically"]
+    },
+    {
+      "id": "sc_007",
+      "query": "Almost all my customers are friends from my old job. They love the product and use it daily. Is that a problem?",
+      "rationale": "Tests narrow-distribution warning + founder-network bias + Type-B defeasibility (good signal AND warning sign at the same time).",
+      "expected_decision": "ask",
+      "expected_topics_in_focus_chain": ["friend customers", "narrow user base", "depth vs breadth", "growth source"],
+      "expected_ask_topics": ["whether non-friends use it", "willingness to recommend to strangers", "growth source over time"]
+    }
+  ]
+}

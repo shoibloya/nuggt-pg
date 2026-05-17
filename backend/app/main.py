@@ -18,6 +18,11 @@ from .reason import db as reason_db
 from .reason.routes import router as reason_router
 from .reason.consult import db as consult_db
 from .reason.consult.routes import router as consult_router
+from .reason.concepts import db as concepts_db
+from .reason.concepts.routes import router as concepts_router
+from .reason.diagnostics_routes import router as diagnostics_router
+from .agent import db as agent_db
+from .agent.routes import router as agent_router
 from .config import (
     PASSAGES_DB, KG_DB, ESSAYS_DIR, EXTRACTION_PROMPT_PATH, DATA_DIR,
     PREDICATE_VOCAB_PATH, LOSS_WEIGHTS, ANTHROPIC_MODEL, OPENAI_EMBEDDING_MODEL,
@@ -72,10 +77,15 @@ async def _startup():
     kgs.init_kg(KG_DB)
     reason_db.init_db()
     consult_db.init_db()
+    concepts_db.init_db()
+    agent_db.init_db()
 
 
 app.include_router(reason_router)
 app.include_router(consult_router)
+app.include_router(concepts_router)
+app.include_router(diagnostics_router)
+app.include_router(agent_router)
 
 
 @app.on_event("shutdown")
